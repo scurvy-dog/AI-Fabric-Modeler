@@ -1,0 +1,7 @@
+#!/bin/bash
+# Dock launcher. Terminal runs the server because macOS blocks Python started by a home-made app
+# from reading the Documents folder.
+DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+URL="http://127.0.0.1:8770/"
+if curl -s --max-time 1 "${URL}api/ping" | grep -q ai-fabric-modeler; then open "$URL"; exit 0; fi
+open -a Terminal "$DIR/AI Fabric Modeler.command"

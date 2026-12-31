@@ -1,0 +1,344 @@
+import re
+from collections import Counter, defaultdict
+import itertools
+import unittest
+import xml.dom.minidom
+
+from fabric_modeler import FabricError, FabricParams, compute, render_svg
+from fabric_modeler.engine import INTERFACES, subrates
+
+
+def wire(p, r):
+    """Independently cable one plane switch by switch; return ports used per switch, by tier."""
+    half = p.radix // 2
+    c = r.switches_per_plane
+    up, dn = {t: [0] * c[t] for t in c}, {t: [0] * c[t] for t in c}
+    if r.tiers == 2:
+        for leaf in range(c[1]):
+            for i in range(half):
+                up[1][leaf] += 1
+                dn[2][i % c[2]] += 1
+    if r.tiers == 3:
+        pod = c[2] // r.pods_per_plane
+        group = c[3] // pod
+        for leaf in range(c[1]):
+            for i in range(half):
+                up[1][leaf] += 1
+                dn[2][leaf // pod * pod + i % pod] += 1
+        for s in range(c[2]):
+            for i in range(half):
+                up[2][s] += 1
+                dn[3][s % pod * group + i % group] += 1
+    return up, dn
+
+
+def cable_rails(p, r):
+    """Independently cable a whole rail design, port by port. Returns ports used per switch and each switch's neighbors.
+
+    Switches are numbered (tier, plane, index); plane 0 for Tier 1, which belongs to the rails.
+    """
+    planes, half = p.planes, p.radix // 2
+    c = {t: n // planes for t, n in r.switches_by_tier.items() if t > 1}
+    up, dn, near = Counter(), Counter(), defaultdict(set)
+
+    def join(low, high):
+        up[low] += 1
+        dn[high] += 1
+        near[low].add(high)
+        near[high].add(low)
+
+    down = (p.switch_ports if r.tiers == 1 else p.switch_ports // 2) * p.nic_breakout
+    for server in range(r.servers):
+        for nic in range(r.nics_per_server):
+            dn[1, 0, server // down * r.nics_per_server + nic] += 1
+    if r.tiers > 1:
+        t1, per_pod = r.switches_by_tier[1], c[2] // r.pods_per_plane
+        leaves = per_pod * planes if r.tiers == 3 else t1  # Tier 1 switches in a pod
+        for leaf in range(t1):
+            for i in range(half):
+                join((1, 0, leaf), (2, i % planes, leaf // leaves * per_pod + i // planes % per_pod))
+    if r.tiers == 3:
+        group = c[3] // per_pod
+        for plane, s, i in itertools.product(range(planes), range(c[2]), range(half)):
+            join((2, plane, s), (3, plane, s % per_pod * group + i % group))
+    return up, dn, near
+
+
+class Rails(unittest.TestCase):
+    def make(self, **kw):
+        p = FabricParams(striping="rail", **kw)
+        return p, compute(p)
+
+    def test_known_sizes(self):
+        """64-port switches, 8 NICs per server unless given. Planes never change the size."""
+        for kw, gpus, sw in ((dict(tiers=1), 512, {1: 8}), (dict(tiers=2), 2048, {1: 64, 2: 32}),
+                             (dict(tiers=3), 65536, {1: 2048, 2: 2048, 3: 1024}), (dict(tiers=1, nics_per_gpu=2), 512, {1: 16}),
+                             (dict(tiers=2, nics_per_gpu=2), 1024, {1: 64, 2: 32}), (dict(tiers=3, nics_per_gpu=2), 32768, {1: 2048, 2: 2048, 3: 1024}),
+                             (dict(tiers=3, switch_ports=32), 8192, {1: 512, 2: 512, 3: 256})):
+            for planes in (1, 2, 4, 8):
+                r = self.make(planes=planes, **kw)[1]
+                self.assertEqual((r.gpus, r.switches_by_tier, r.rails), (gpus, sw, r.nics_per_server))
+                self.assertEqual(set(r.switch_links.values()) - {r.nic_links}, set())
+                self.assertEqual({t: n * planes for t, n in r.switches_per_plane.items()}, {t: n for t, n in sw.items() if t > 1})
+
+    def test_cabling(self):
+        """Every design can be cabled, and every Tier 1 switch reaches every other one inside each plane."""
+        cases = [dict(tiers=t, planes=n, switch_ports=s, gpus_per_server=g, target_gpus=x)
+                 for t, n, s, g, x in itertools.product((1, 2, 3), (1, 2, 4, 8), (16, 32), (4, 6, 8), (None, 50, 130, 400))]
+        cases += [dict(tiers=t, planes=n, nics_per_gpu=2, target_gpus=2049) for t in (3,) for n in (1, 8)]
+        cases += [dict(tiers=2, planes=4, port_speed=1600, nic_breakout=2, fabric_breakout=2, grow_fabric=g) for g in (False, True)]
+        done = 0
+        for kw in cases:
+            try:
+                p, r = self.make(**kw)
+            except FabricError as e:
+                self.assertRegex(str(e), "maximum|rails need", kw)
+                continue
+            done += 1
+            up, dn, near = cable_rails(p, r)
+            with self.subTest(**kw):
+                half = p.radix // 2
+                self.assertEqual({t: sum(1 for s in dn if s[0] == t) for t in r.switches_by_tier}, r.switches_by_tier)
+                for (tier, _, _), used in dn.items():
+                    cap = (p.switch_ports if r.tiers == 1 else p.switch_ports // 2) * p.nic_breakout if tier == 1 else \
+                        p.radix if tier == r.tiers else half
+                    self.assertLessEqual(used, cap)
+                self.assertEqual(sum(n for s, n in dn.items() if s[0] == 1), r.nic_links)
+                extra = p.switch_ports * p.fabric_breakout // p.radix
+                for t in range(1, r.tiers):
+                    self.assertEqual({n for s, n in up.items() if s[0] == t}, {half})
+                    self.assertEqual(sum(n for s, n in up.items() if s[0] == t) * extra, r.switch_links[f"T{t}-T{t + 1}"])
+                if r.tiers > 1:
+                    for plane in range(p.planes):  # one plane alone connects all rail switches, within its tiers
+                        reach = {(1, 0, 0)}
+                        for step in range(r.tiers - 1):
+                            reach = {b for a in reach for b in near[a] if b[0] > a[0] and b[1] == plane}
+                        for step in range(r.tiers - 1):
+                            reach = {b for a in reach for b in near[a] if b[0] < a[0]}
+                        self.assertEqual(len(reach), r.switches_by_tier[1])
+        self.assertGreater(done, 150)
+
+    def test_rail_clusters(self):
+        """A cluster is the servers under one set of rail switches."""
+        for kw, size, count in ((dict(tiers=1), 512, 1), (dict(tiers=2), 256, 8), (dict(tiers=3), 256, 256),
+                                (dict(tiers=3, switch_ports=32), 128, 64), (dict(tiers=2, nics_per_gpu=2), 256, 4),
+                                (dict(tiers=3, target_gpus=1000), 256, 4), (dict(tiers=1, target_gpus=100), 512, 1)):
+            r = self.make(**kw)[1]
+            self.assertEqual((r.rail_cluster_gpus, r.rail_groups), (size, count))
+            svg = render_svg(r)
+            self.assertIn(f">{size:,} GPUs<", svg)
+            self.assertIn(f">{count:,} in the total fabric<", svg)
+            self.assertEqual("Last cluster has 232 GPUs" in svg, r.gpus == 1000)
+            self.assertEqual("This design uses 104 GPUs" in svg, r.gpus == 104)
+
+    def test_target_scales_down(self):
+        for target, tiers in ((8, 1), (512, 1), (513, 2), (2048, 2), (2049, 3), (65536, 3)):
+            r = self.make(tiers=3, planes=4, target_gpus=target)[1]
+            self.assertEqual((r.tiers, r.gpus >= target, r.max_gpus), (tiers, True, 65536))
+
+    def test_diagram(self):
+        for tiers, planes, nics, turn, tilt in itertools.product((1, 2, 3), (1, 8), (.5, 2), (-90, 0, 60, 180), (-20, 0, 79)):
+            svg = render_svg(self.make(tiers=tiers, planes=planes, gpus_per_server=16 if nics < 1 else 12, nics_per_gpu=max(1, nics))[1], turn, tilt)
+            xml.dom.minidom.parseString(svg)
+            height = int(re.search(r'viewBox="0 0 \d+ (\d+)"', svg).group(1))
+            for x, y in re.findall(r'c?x="([-\d.]+)" c?y="([-\d.]+)"', svg):
+                self.assertTrue(-5 <= float(x) <= 1400 and -10 <= float(y) <= height)
+            for d in re.findall(r'points="([^"]+)"', svg):
+                for x, y in (q.split(",") for q in d.split()):
+                    self.assertTrue(0 <= float(x) <= 1400 and 70 <= float(y) <= height - 40)
+            if tiers > 1:
+                self.assertEqual(svg.count(">Plane "), planes)
+
+
+class Engine(unittest.TestCase):
+    def test_known_64_port_fabrics(self):
+        for tiers, gpus, sw, links in ((1, 64, {1: 1}, 0), (2, 2048, {1: 64, 2: 32}, 2048),
+                                       (3, 65536, {1: 2048, 2: 2048, 3: 1024}, 131072)):
+            r = compute(FabricParams(tiers=tiers))
+            self.assertEqual((r.gpus, r.switches_by_tier, r.total_switch_links), (gpus, sw, links))
+            self.assertEqual(r.nic_links, gpus)
+
+    def test_switch_to_switch_subrating_only_multiplies_links(self):
+        for tiers, planes, target in itertools.product((2, 3), (1, 8), (None, 1500)):
+            make = lambda bf: compute(FabricParams(tiers=tiers, planes=planes, target_gpus=target, fabric_breakout=bf))
+            base = make(1)
+            for bf in (2, 4, 8):
+                r = make(bf)
+                self.assertEqual((r.gpus, r.max_gpus, r.nic_links, r.switches_by_tier),
+                                 (base.gpus, base.max_gpus, base.nic_links, base.switches_by_tier))
+                self.assertEqual(r.switch_links, {k: v * bf for k, v in base.switch_links.items()})
+
+    def test_grow_fabric(self):
+        f = lambda **kw: compute(FabricParams(grow_fabric=True, **kw))
+        # 8 planes of 64 x 800G switches, everything at 8 x 100G: each switch acts as 512 x 100G
+        r = f(planes=8, striping="subrate", nic_subrate=8, nic_breakout=8, fabric_breakout=8)
+        self.assertEqual((r.gpus, r.switches_by_tier), (131072, {1: 4096, 2: 2048}))
+        self.assertEqual((r.nic_links, r.switch_links, r.leaf_oversubscription), (1048576, {"T1-T2": 1048576}, 1.0))
+        r = f(fabric_breakout=2)
+        self.assertEqual((r.gpus, r.switches_by_tier, r.switch_links), (4096, {1: 128, 2: 64}, {"T1-T2": 8192}))
+        for tiers in (1, 2, 3):  # nothing to grow without subrating
+            a, b = f(tiers=tiers), compute(FabricParams(tiers=tiers))
+            self.assertEqual((a.gpus, a.switches_by_tier, a.switch_links), (b.gpus, b.switches_by_tier, b.switch_links))
+        self.assertIs(FabricParams.from_dict({"grow_fabric": True}).grow_fabric, True)
+        self.assertIs(FabricParams.from_dict({"grow_fabric": False}).grow_fabric, False)
+
+    def test_diagram_rotates(self):
+        r = compute(FabricParams(tiers=3, planes=8, nics_per_gpu=2))
+        start = render_svg(r)
+        width, height = map(float, re.search(r'viewBox="0 0 (\S+) (\S+)"', start).groups())
+        for turn in range(-180, 181, 15):
+            for tilt in (-90, -7, 0, 20, 45, 79, 500):
+                svg = render_svg(r, turn, tilt)
+                self.assertEqual(svg.count("<circle"), start.count("<circle"))
+                for points in re.findall(r'points="([^"]+)"', svg):
+                    for x, y in (map(float, c.split(",")) for c in points.split()):
+                        self.assertTrue(20 <= x <= 1145 and 70 <= y <= height - 25, (turn, tilt, x, y))
+        self.assertIn("Plane 4", render_svg(r, 60, 9))  # side by side, every plane is named
+        self.assertRaises(ValueError, render_svg, r, float("nan"))
+
+    def test_target_scales_down(self):
+        f = lambda gpus, **kw: compute(FabricParams(tiers=3, target_gpus=gpus, **kw))
+        for gpus, switches in (
+                (64, {1: 1}),                          # one switch holds 64 NICs
+                (65, {1: 3, 2: 2}),                    # 72 GPUs in whole servers, 32 per Tier 1 switch
+                (1000, {1: 32, 2: 16}),
+                (2048, {1: 64, 2: 32}),                # exactly a full 2-tier fabric
+                (2049, {1: 65, 2: 66, 3: 64}),         # just over: needs the third tier
+                (65536, {1: 2048, 2: 2048, 3: 1024})):  # the maximum is the full fabric
+            r = f(gpus)
+            self.assertEqual((r.switches_by_tier, r.tiers), (switches, len(switches)), gpus)
+            self.assertEqual(r.max_gpus, 65536)
+            self.assertGreaterEqual(r.gpus, gpus)
+            self.assertEqual(bool(r.notes), r.tiers < 3)
+        # never more tiers than selected, and never a bigger fabric for fewer GPUs
+        self.assertEqual(compute(FabricParams(tiers=2, target_gpus=1000)).notes, [])
+        self.assertRaises(FabricError, lambda: compute(FabricParams(tiers=2, target_gpus=2049)))
+        totals = [f(g, planes=8).total_switches for g in range(8, 524289, 4096)]
+        self.assertEqual(totals, sorted(totals))
+
+    def test_planes_multiply(self):
+        r = compute(FabricParams(planes=8))
+        self.assertEqual((r.gpus, r.total_switches, r.total_links), (16384, 768, 32768))
+
+    def test_wiring_fits_every_switch(self):
+        """Every link the engine counts fits on real ports, for full and partial fabrics."""
+        for grow, tiers, ports, bn, bf, planes, frac in itertools.product(
+                (False, True), (2, 3), (4, 8, 16), (1, 2), (1, 2), (1, 3, 8), (None, .01, .3, .51, .99)):
+            p = FabricParams(grow_fabric=grow, tiers=tiers, switch_ports=ports, nic_speed=800 // bn, nic_breakout=bn, fabric_breakout=bf, planes=planes)
+            try:
+                full = compute(p)
+            except FabricError:
+                continue
+            if frac:
+                p.target_gpus = max(1, int(full.max_gpus * frac))
+            r = compute(p)
+            up, dn = wire(p, r)
+            k = ports * bf if grow else ports
+            tiers = r.tiers
+            for t in range(1, tiers):
+                self.assertTrue(all(u == k // 2 for u in up[t]))
+            for t in range(2, tiers + 1):
+                cap = k if t == tiers else k // 2
+                self.assertLessEqual(max(dn[t]), cap)
+                if not frac:
+                    self.assertEqual(set(dn[t]), {cap})
+            self.assertEqual(sum(map(sum, up.values())) * (1 if grow else bf) * planes, r.total_switch_links)
+            self.assertGreaterEqual(r.switches_per_plane[1] * (ports // (1 if tiers == 1 else 2) * bn), r.servers * -(-r.nics_per_server // planes))
+            if frac:
+                self.assertGreaterEqual(r.gpus, p.target_gpus)
+
+    def test_rejects_bad_input(self):
+        for bad in (dict(nics_per_gpu=.5), dict(nic_speed=100), dict(servers_per_rack=25), dict(tiers=4),
+                    dict(planes=9), dict(planes=9, nics_per_gpu=2), dict(striping="rail", planes=3), dict(striping="rail", nic_breakout=2), dict(striping="rail", gpus_per_server=72), dict(striping="x"),
+                    dict(port_speed=400, nic_breakout=8), dict(port_speed=500), dict(switch_ports=63), dict(nic_breakout=3), dict(target_gpus=10**7)):
+            with self.assertRaises(FabricError, msg=bad):
+                compute(FabricParams(**bad))
+
+    def test_interface_combinations(self):
+        combos = {s: [f"{n}x{s // n}" for n in subrates(s)] for s in INTERFACES}
+        self.assertEqual(combos, {
+            400: ["1x400", "2x200", "4x100"], 800: ["1x800", "2x400", "4x200", "8x100"],
+            1600: ["1x1600", "2x800", "4x400", "8x200"], 3200: ["1x3200", "2x1600", "4x800", "8x400"]})
+
+    def test_nic_level_striping(self):
+        """Every NIC keeps one full-speed link, whatever the number of planes."""
+        for planes, gpus in ((1, 2048), (2, 4096), (4, 8192), (8, 16384)):
+            r = compute(FabricParams(planes=planes, striping="nic"))
+            self.assertEqual((r.gpus, r.nic_links, r.leaf_oversubscription, r.warnings), (gpus, r.nics, 1.0, []))
+        # 1600G switch ports subrated to 2 x 800G still give each 800G NIC its full bandwidth
+        r = compute(FabricParams(port_speed=1600, nic_breakout=2, fabric_breakout=2, planes=8))
+        self.assertEqual((r.gpus, r.switches_by_tier, r.warnings), (32768, {1: 512, 2: 256}, []))
+
+    def test_subrating_basic_example(self):
+        """One GPU and NIC per server, 800G NIC as 2 x 400G, one link to each of 2 planes. Worked by hand:
+        a Tier 1 switch has 32 x 800G ports down = 64 x 400G, so 64 switches take 4,096 links per plane."""
+        r = compute(FabricParams(gpus_per_server=1, striping="subrate", nic_subrate=2, nic_breakout=2, planes=2))
+        self.assertEqual((r.gpus, r.links_per_server, r.nic_link_speed), (4096, 2, 400))
+        self.assertEqual((r.nic_links, r.switches_by_tier, r.switch_links), (8192, {1: 128, 2: 64}, {"T1-T2": 4096}))
+
+    def test_subrating_conserves_bandwidth(self):
+        """Rob's case: NICs at 4 x 200G over 8 planes. Subrating keeps the GPUs and the non-blocking uplinks."""
+        for gpus, links in ((4, 16), (8, 32)):
+            r = compute(FabricParams(gpus_per_server=gpus, striping="subrate", nic_subrate=4, nic_breakout=4, planes=8))
+            self.assertEqual((r.links_per_server, r.gpus, r.nic_links), (links, 16384, 65536))
+            self.assertEqual((r.leaf_oversubscription, r.warnings), (1.0, []))
+
+    def test_subrating_every_combination(self):
+        """Every subrated link lands on a port of its own speed, and no plane is over-filled."""
+        tried = 0
+        for nic, port, bi, bn, planes, gpus in itertools.product(
+                INTERFACES, INTERFACES, (1, 2, 4, 8), (1, 2, 4, 8), (1, 2, 3, 8), (1, 4, 8)):
+            p = FabricParams(gpus_per_server=gpus, nic_speed=nic, port_speed=port, striping="subrate",
+                             nic_subrate=bi, nic_breakout=bn, planes=planes)
+            fits = bi in subrates(nic) and bn in subrates(port) and nic // bi == port // bn and gpus * bi >= planes
+            if not fits:
+                with self.assertRaises(FabricError):
+                    compute(p)
+                continue
+            r = compute(p)
+            tried += 1
+            busiest = -(-gpus * bi // planes)
+            self.assertLessEqual(r.servers * busiest, 64 * 32 * bn)
+            self.assertGreater((r.servers + 1) * busiest, 64 * 32 * bn)
+            self.assertEqual(r.nic_links, r.servers * gpus * bi)
+        self.assertGreater(tried, 50)
+
+    def test_lane_striping_matches_subrating(self):
+        for nic, port, sub, planes, tiers, target in itertools.product(
+                (400, 800, 1600), (800, 1600), (1, 2, 4, 8), (1, 3, 8), (1, 2, 3), (None, 500)):
+            def run(striping):
+                try:
+                    r = compute(FabricParams(nic_speed=nic, port_speed=port, nic_subrate=sub, planes=planes, tiers=tiers,
+                                             nic_breakout=max(1, port * sub // nic), striping=striping, target_gpus=target))
+                except FabricError as e:
+                    return str(e).replace("Lane-Level Striping", "Subrating Interfaces")
+                d = r.to_dict()
+                d["params"].pop("striping")
+                return d, render_svg(r)
+            self.assertEqual(run("lane"), run("subrate"))
+
+    def test_nic_striping_ignores_nic_subrate(self):
+        self.assertEqual(compute(FabricParams(nic_subrate=4)).nic_links, 2048)
+
+    def test_nic_striping_needs_matching_speed(self):
+        """Exactly one NIC-facing option fits when the port is at least as fast as the NIC, otherwise none."""
+        for port, nic in itertools.product(INTERFACES, INTERFACES):
+            fits = []
+            for n in subrates(port):
+                try:
+                    compute(FabricParams(port_speed=port, nic_speed=nic, nic_breakout=n))
+                    fits.append(n)
+                except FabricError:
+                    pass
+            self.assertEqual(fits, [port // nic] if port >= nic else [])
+
+    def test_diagram_is_valid_xml(self):
+        for tiers, planes, spr, npg in itertools.product((1, 2, 3), (1, 2, 8), (1, 24), (1, 4)):
+            sub = FabricParams(tiers=tiers, planes=planes, servers_per_rack=spr, nics_per_gpu=npg,
+                               striping="subrate", nic_subrate=8, nic_breakout=8)
+            xml.dom.minidom.parseString(render_svg(compute(sub)))
+            xml.dom.minidom.parseString(render_svg(compute(FabricParams(tiers=tiers, planes=planes, servers_per_rack=spr, nics_per_gpu=npg))))
+
+
+if __name__ == "__main__":
+    unittest.main()

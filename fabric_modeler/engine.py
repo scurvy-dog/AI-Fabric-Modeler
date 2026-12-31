@@ -1,0 +1,357 @@
+"""AI fabric sizing engine. Standard library only.
+
+Object model, bottom up:  GPU -> NIC -> server -> rack -> plane(s) of a 1, 2 or 3 tier CLOS.
+
+Port rules
+  * The top tier points 100% of its ports down. Every lower tier splits 50% down / 50% up.
+  * Subrating divides one physical port into logical ports by combining its lanes (see INTERFACES).
+  * Every NIC link uses exactly one Tier 1 (logical) port of the same speed. A NIC has one link, or with
+    Subrating Interfaces or Lane-Level Striping, as many as it is divided into.
+  * Planes are identical, independent fabrics. A server's NIC links are spread evenly over them.
+
+With R physical ports and NIC-side subrating Bn, one full plane is:
+  1 tier:  1 switch,                                     R x Bn NIC links
+  2 tier:  T1 = R,       T2 = R/2,                       R x (R/2 x Bn) NIC links
+  3 tier:  T1 = R^2/2,   T2 = R^2/2,   T3 = R^2/4,       R^2/2 x (R/2 x Bn) NIC links
+
+Switch-to-switch subrating Bf multiplies the links between tiers by Bf and changes nothing else. Both ends of a
+link are divided alike, so Bf times the links need the same number of physical ports, and of switches, above.
+
+With grow_fabric on, those extra links go to different switches instead of doubling up between the same ones.
+Each switch then reaches Bf times as many neighbors, so R becomes R x Bf in the switch counts above and in the
+number of Tier 1 switches that carry NICs (R/2 x Bn per switch stays).
+
+Rail Optimized + Planar
+  * Rails = NICs per server. NIC n of every server connects to a rail n switch, with one full-speed link.
+  * A group of servers shares one Tier 1 switch per rail, and fills the NIC-facing ports of all of them.
+  * All rails share the tiers above. Planes divide only those tiers: every Tier 1 switch spreads its uplinks evenly
+    over them. So planes do not change the size, which is that of one plane above, in whole groups of T1 switches.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, fields
+from fractions import Fraction
+from typing import Dict, List, Optional
+
+# Interface speed (Gbps) -> (lanes, Gbps per lane)
+INTERFACES = {400: (4, 100), 800: (8, 100), 1600: (8, 200), 3200: (8, 400)}
+MAX_PLANES = 8
+# How a server's NICs are striped over the planes. Only the ones in IMPLEMENTED can be calculated.
+STRIPING = {
+    "nic": "NIC-Level Striping",
+    "subrate": "Subrating Interfaces",
+    "lane": "Lane-Level Striping",
+    "rail": "Rail Optimized + Planar",
+}
+IMPLEMENTED = ("nic", "subrate", "lane", "rail")
+RAIL_PLANES = (1, 2, 4, 8)  # planes of a rail design: uplinks divide evenly over these
+DIVIDES_NIC = ("subrate", "lane")  # the same math: breakout cables or optical shuffle boxes split each NIC into links
+MAX_SERVERS_PER_RACK = 24
+MAX_SWITCH_PORTS = 4096
+
+
+def subrates(speed: int) -> List[int]:
+    """Valid ways to divide an interface: 800G -> 1, 2, 4, 8 (1 x 800G ... 8 x 100G)."""
+    lanes, _ = INTERFACES[speed]
+    return [n for n in (1, 2, 4, 8) if n <= lanes]
+
+
+class FabricError(ValueError):
+    """The inputs describe a fabric that cannot be built."""
+
+
+@dataclass
+class FabricParams:
+    gpus_per_server: int = 8
+    nics_per_gpu: float = 1
+    nic_speed: int = 800
+    servers_per_rack: int = 4
+    tiers: int = 2
+    switch_ports: int = 64
+    port_speed: int = 800
+    nic_breakout: int = 1
+    fabric_breakout: int = 1
+    grow_fabric: bool = False  # let switch-to-switch subrating raise the maximum size
+    planes: int = 1
+    striping: str = "nic"
+    nic_subrate: int = 1  # links each NIC is divided into; only used by the DIVIDES_NIC striping options
+    target_gpus: Optional[int] = None  # None = size the fabric to its maximum
+
+    @classmethod
+    def from_dict(cls, d: Dict) -> "FabricParams":
+        """Build from untyped values, such as a saved file or a web form. Blank or missing means the default."""
+        out = {}
+        for f in fields(cls):
+            v = d.get(f.name)
+            if v is None or v == "":
+                continue
+            if f.name == "striping":
+                out[f.name] = str(v)
+                continue
+            if f.name == "grow_fabric":
+                out[f.name] = str(v).lower() in ("true", "1")
+                continue
+            label = f.name.replace("_", " ")
+            try:
+                num = Fraction(str(v))
+            except (ValueError, ZeroDivisionError):
+                raise FabricError(f"{label} must be a number.") from None
+            if f.name == "nics_per_gpu":
+                out[f.name] = float(num)
+            elif num.denominator != 1:
+                raise FabricError(f"{label} must be a whole number.")
+            else:
+                out[f.name] = int(num)
+        return cls(**out)
+
+    @property
+    def nics_per_server(self) -> int:
+        n = Fraction(str(self.nics_per_gpu)) * self.gpus_per_server
+        if n.denominator != 1:
+            raise FabricError(
+                f"{self.nics_per_gpu} NICs per GPU x {self.gpus_per_server} GPUs is not a whole number of NICs per server."
+            )
+        return int(n)
+
+    @property
+    def radix(self) -> int:
+        """Different switches that a whole switch can connect to."""
+        return self.switch_ports * (self.fabric_breakout if self.grow_fabric else 1)
+
+    @property
+    def links_per_nic(self) -> int:
+        return self.nic_subrate if self.striping in DIVIDES_NIC else 1
+
+    @property
+    def nic_link_speed(self) -> int:
+        return self.nic_speed // self.links_per_nic
+
+    @property
+    def links_per_server(self) -> int:
+        return self.nics_per_server * self.links_per_nic
+
+    def validate(self) -> None:
+        for name in ("gpus_per_server", "servers_per_rack", "switch_ports", "port_speed", "planes"):
+            if getattr(self, name) < 1:
+                raise FabricError(f"{name.replace('_', ' ')} must be at least 1.")
+        if self.switch_ports > MAX_SWITCH_PORTS:
+            raise FabricError(f"switch ports must be at most {MAX_SWITCH_PORTS}.")
+        if self.nics_per_gpu < 1:
+            raise FabricError("There must be at least one NIC per GPU.")
+        for label, speed in (("NIC", self.nic_speed), ("Switch port", self.port_speed)):
+            if speed not in INTERFACES:
+                raise FabricError(f"{label} speed must be one of {', '.join(f'{s}G' for s in INTERFACES)}.")
+        if self.servers_per_rack > MAX_SERVERS_PER_RACK:
+            raise FabricError(f"A rack holds 1 to {MAX_SERVERS_PER_RACK} servers.")
+        if self.tiers not in (1, 2, 3):
+            raise FabricError("The fabric must have 1, 2 or 3 tiers.")
+        valid = subrates(self.port_speed)
+        if self.nic_breakout not in valid or self.fabric_breakout not in valid:
+            combos = ", ".join(f"{n} x {self.port_speed // n}G" for n in valid)
+            raise FabricError(f"A {self.port_speed}G interface can only be subrated as {combos}.")
+        if self.striping not in STRIPING:
+            raise FabricError(f"Unknown striping option: {self.striping}.")
+        if self.striping not in IMPLEMENTED:
+            raise FabricError(f"{STRIPING[self.striping]} is not available yet.")
+        if self.nic_subrate not in subrates(self.nic_speed):
+            combos = ", ".join(f"{n} x {self.nic_speed // n}G" for n in subrates(self.nic_speed))
+            raise FabricError(f"A {self.nic_speed}G NIC can only be subrated as {combos}.")
+        link = self.nic_link_speed
+        if self.port_speed != link * self.nic_breakout:
+            what = f"{link}G NIC link" if self.links_per_nic > 1 else f"{link}G NIC"
+            if self.port_speed < link:
+                raise FabricError(f"With {STRIPING[self.striping]}, a {what} needs switch ports of at least {link}G.")
+            if self.port_speed // link not in valid:
+                raise FabricError(
+                    f"A {self.port_speed}G switch port cannot be subrated to {link}G to match the {what}. "
+                    f"Its slowest option is {self.port_speed // valid[-1]}G."
+                )
+            raise FabricError(
+                f"With {STRIPING[self.striping]}, Tier 1 NIC facing switch ports must match the {what}: "
+                f"{self.port_speed // link} x {link}G."
+            )
+        if self.planes > MAX_PLANES:
+            raise FabricError(f"The number of planes must be 1 to {MAX_PLANES}.")
+        if self.tiers > 1 and self.switch_ports % 2:
+            raise FabricError("Switch ports must be an even number to split 50/50 in a multi-tier fabric.")
+        if self.striping == "rail":
+            if self.planes not in RAIL_PLANES:
+                raise FabricError(f"A rail design can have {', '.join(map(str, RAIL_PLANES[:-1]))} or {RAIL_PLANES[-1]} planes.")
+            if self.tiers > 1 and self.radix // 2 % self.planes:
+                raise FabricError(f"The {self.radix // 2} uplinks of a Tier 1 switch do not divide evenly over {self.planes} planes.")
+        elif self.planes > self.links_per_server:
+            unit = "NICs" if self.striping == "nic" else "NIC links"
+            raise FabricError(
+                f"With {STRIPING[self.striping]}, {self.planes} planes need at least {self.planes} {unit} per server, "
+                f"but there are {self.links_per_server}."
+            )
+        if self.target_gpus is not None and self.target_gpus < 1:
+            raise FabricError("Target GPUs must be at least 1.")
+
+
+@dataclass
+class FabricResult:
+    params: Dict
+    # hosts
+    nics_per_server: int
+    gpus_per_rack: int
+    nics_per_rack: int
+    max_gpus: int  # what the full fabric could support
+    gpus: int  # what this design is sized for
+    servers: int
+    racks: int
+    nics: int
+    # network
+    tiers: int  # tiers in use; fewer than asked for when the target GPUs need fewer
+    switches_per_plane: Dict[int, int]  # without Tier 1 in a rail design, where Tier 1 belongs to the rails
+    switches_by_tier: Dict[int, int]
+    total_switches: int
+    nic_links: int
+    links_per_server: int
+    links_per_nic: int
+    nic_link_speed: int
+    switch_links: Dict[str, int]
+    total_switch_links: int
+    total_links: int
+    pods_per_plane: int
+    rails: int  # 0 unless this is a rail design
+    rail_groups: int  # GPU rail clusters: groups of servers that share one Tier 1 switch per rail
+    rail_cluster_gpus: int  # most GPUs in one rail cluster
+    leaf_oversubscription: float  # NIC-side bandwidth / uplink bandwidth on a full Tier 1 switch
+    warnings: List[str] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+def _nic_ports(p: FabricParams, tiers: int) -> int:
+    """NIC-facing (logical) ports on one Tier 1 switch: all of them, or half when there is a tier above."""
+    return (p.switch_ports if tiers == 1 else p.switch_ports // 2) * p.nic_breakout
+
+
+def _max_t1(p: FabricParams, tiers: int) -> int:
+    """Tier 1 switches in one full plane."""
+    return {1: 1, 2: p.radix, 3: p.radix * (p.radix // 2)}[tiers]
+
+
+def _rail_groups(p: FabricParams, tiers: int) -> int:
+    """Groups of servers in a full rail design. Each group needs one Tier 1 switch per rail."""
+    return 1 if tiers == 1 else _max_t1(p, tiers) // p.nics_per_server
+
+
+def _max_servers(p: FabricParams, tiers: int) -> int:
+    if p.striping == "rail":
+        return _rail_groups(p, tiers) * _nic_ports(p, tiers)
+    # The busiest plane carries ceil(links / planes) NIC links of every server.
+    return _max_t1(p, tiers) * _nic_ports(p, tiers) // -(-p.links_per_server // p.planes)
+
+
+def _smallest_even_spread(uplinks: int, needed: int, planes: int = 1) -> int:
+    """Fewest upper switches >= needed that share a lower switch's uplinks evenly, and divide evenly over the planes."""
+    return next(s for s in range(needed, uplinks + 1) if uplinks % s == 0 and s % planes == 0)
+
+
+def _upper_tiers(t1: int, tiers: int, k: int, planes: int = 1):
+    """Fewest switches above t1 Tier 1 switches, as (counts by tier, pods). planes are those that share these switches.
+
+    Every switch spreads its uplinks evenly over the switches above it, so counts step up in divisors of k/2.
+    """
+    half = k // 2
+    if tiers == 1:
+        return {}, 1
+    if tiers == 2:
+        return {2: _smallest_even_spread(half, -(-t1 // 2), planes)}, 1
+    # A pod is s Tier 1 and s Tier 2 switches. Tier 2 switch number j of every pod connects to Tier 3 group j.
+    best = None
+    for s in range(half, 0, -1):  # on a tie, larger pods win
+        pods = -(-t1 // s)
+        if half % s or s % planes or pods > k:
+            continue
+        counts = {2: pods * s, 3: s * _smallest_even_spread(half, -(-pods // 2))}
+        if best is None or sum(counts.values()) < sum(best[0].values()):
+            best = counts, pods
+    return best
+
+
+def compute(p: FabricParams) -> FabricResult:
+    p.validate()
+    n = p.nics_per_server
+    k = p.radix
+    half = k // 2
+    parallel = p.switch_ports * p.fabric_breakout // k  # links between the same two switches
+
+    rail = p.striping == "rail"
+    max_servers = _max_servers(p, p.tiers)
+    if rail and max_servers == 0:
+        raise FabricError(
+            f"{n} rails need {n} Tier 1 switches, but {p.tiers} tiers of these switches connect only {_max_t1(p, p.tiers):,}. "
+            + ("Use 3 tiers." if p.tiers == 2 and n <= _max_t1(p, 3) else "Use fewer NICs per server.")
+        )
+    if max_servers == 0:
+        raise FabricError("This fabric is too small to connect even one server.")
+    max_gpus = max_servers * p.gpus_per_server
+
+    notes = []
+    tiers, servers = p.tiers, max_servers
+    if p.target_gpus is not None:
+        servers = -(-p.target_gpus // p.gpus_per_server)
+        if servers > max_servers:
+            raise FabricError(
+                f"{p.target_gpus:,} GPUs exceeds this fabric's maximum of {max_gpus:,}. "
+                "Add a tier, planes, ports or subrating."
+            )
+        # Use only as many tiers as the target needs.
+        tiers = next(t for t in range(1, p.tiers + 1) if servers <= _max_servers(p, t))
+        if tiers < p.tiers:
+            notes.append(
+                f"Scaled down from {p.tiers} tiers to {tiers}, which is enough for {servers * p.gpus_per_server:,} GPUs."
+            )
+    down = _nic_ports(p, tiers)
+    groups = -(-servers // down) if rail else 0
+    if rail:
+        t1 = groups * n
+    elif p.target_gpus is None:
+        t1 = _max_t1(p, tiers)
+    else:
+        t1 = -(-servers * -(-p.links_per_server // p.planes) // down)
+    upper, pods = _upper_tiers(t1, tiers, k, p.planes if rail else 1)
+    counts = {1: t1, **upper}
+    links = {f"T{t}-T{t + 1}": counts[t] * half for t in range(1, tiers)}
+
+    nics = servers * n
+    nic_links = servers * p.links_per_server
+    copies = 1 if rail else p.planes  # in a rail design, the counts already cover every plane
+    by_tier = {t: c * copies for t, c in counts.items()}
+    links = {name: c * parallel * copies for name, c in links.items()}
+    oversub = 1.0
+    if tiers > 1:
+        oversub = float(down * p.nic_link_speed / (Fraction(p.switch_ports, 2) * p.port_speed))
+
+    warnings = []
+    if rail:
+        if tiers == 1 and n > 1:
+            notes.append("With 1 tier the rails are not connected to each other. Traffic between rails has to cross inside a server.")
+        if tiers == 1 and p.planes > 1:
+            notes.append("With 1 tier there are no switches above the rails, so the number of planes has no effect.")
+        lower = max(range(1, p.tiers + 1), key=lambda t: _max_servers(p, t))
+        if lower < p.tiers and _max_servers(p, lower) > max_servers:
+            warnings.append(
+                f"With {n} rails, {lower} tier{'s' * (lower > 1)} would hold more GPUs than {p.tiers}: "
+                f"{_max_servers(p, lower) * p.gpus_per_server:,}."
+            )
+    elif p.links_per_server % p.planes:
+        unit = "NICs" if p.links_per_nic == 1 else "NIC links"
+        warnings.append(f"{p.links_per_server} {unit} per server do not divide evenly over {p.planes} planes, so some planes are underused.")
+
+    return FabricResult(
+        params=asdict(p), nics_per_server=n,
+        gpus_per_rack=p.gpus_per_server * p.servers_per_rack, nics_per_rack=n * p.servers_per_rack,
+        max_gpus=max_gpus, gpus=servers * p.gpus_per_server, servers=servers,
+        racks=-(-servers // p.servers_per_rack), nics=nics,
+        tiers=tiers, switches_per_plane={t: c // p.planes for t, c in upper.items()} if rail else counts, switches_by_tier=by_tier, total_switches=sum(by_tier.values()),
+        nic_links=nic_links, links_per_server=p.links_per_server,
+        links_per_nic=p.links_per_nic, nic_link_speed=p.nic_link_speed, switch_links=links, total_switch_links=sum(links.values()),
+        total_links=nic_links + sum(links.values()), pods_per_plane=pods, rails=n if rail else 0, rail_groups=groups, rail_cluster_gpus=down * p.gpus_per_server if rail else 0,
+        leaf_oversubscription=oversub, warnings=warnings, notes=notes,
+    )

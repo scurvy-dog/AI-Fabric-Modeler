@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>AI Fabric Modeler</title>
+<style>
+  /* The server passes on the Cisco Sans installed on this computer. Safari hides installed fonts from web pages. */
+  @font-face { font-family: "Cisco Sans Title"; src: url("/title-font"); font-weight: 400 700; }
+  :root {
+    --red: #d64f5f; --red-dark: #b93a4a; --red-soft: #fbeaec;
+    --ink: #1f2328; --muted: #6d747d; --line: #e6e8eb; --bg: #f6f7f9; --card: #fff;
+    --title: "Cisco Sans Title", "CiscoSansTT", "CiscoSans", "Cisco Sans", Arial, sans-serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; }
+  header.top { background: #fff; border-bottom: 1px solid var(--line); padding: 18px 32px; display: flex; gap: 14px;
+    align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .brand { font-family: var(--title); font-weight: 700; font-size: 24px; }
+  .top-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  main { max-width: 1180px; margin: 32px auto 60px; padding: 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 32px 36px;
+    box-shadow: 0 2px 12px rgba(0,0,0,.04); }
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--line);
+    padding-bottom: 22px; margin-bottom: 28px; gap: 20px; flex-wrap: wrap; }
+  .card-head h1, .stopped h1 { margin: 0; font-family: var(--title); font-size: 26px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+  h2 { font-family: var(--title); font-weight: 700; font-size: 20px; margin: 0 0 18px;
+    padding-bottom: 10px; border-bottom: 2px solid var(--red); }
+  section { margin-bottom: 34px; }
+  label.f { display: block; font-weight: 500; margin: 14px 0 6px; }
+  input, select { width: 100%; font: inherit; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px;
+    background: #fff; color: var(--ink); }
+  input:focus, select:focus { outline: 2px solid var(--red-soft); border-color: var(--red); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: end; }
+  .namerow { display: flex; gap: 10px; } .namerow input { flex: 1; min-width: 0; } .namerow .btn { white-space: nowrap; border-radius: 10px; padding: 10px 16px; }
+  #saveMsg { margin-top: 6px; min-height: 0; font-size: 13px; }
+  .check { display: flex; gap: 10px; margin: 12px 0 0; cursor: pointer; } .check .small { display: block; margin-top: 2px; }
+  .check input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--red); flex: none; }
+  .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 14px; align-items: end; }
+  .divide { border: 0; height: 3px; margin: 6px -36px 34px; background: linear-gradient(90deg, transparent, var(--red) 12%, var(--red) 88%, transparent); }
+  .tables { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 40px; align-items: start; }
+  @media (min-width: 1000px) { .tables.four { grid-template-columns: repeat(4, 1fr); gap: 0 28px; } }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { flex: 1; border: 0; background: #fff; padding: 11px 6px; font: inherit; cursor: pointer; color: var(--ink);
+    border-right: 1px solid var(--line); }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--red); color: #fff; }
+  .seg button:focus-visible { outline: 2px solid var(--red-dark); outline-offset: -3px; }
+  input[type=range] { padding: 0; margin: 4px 0 0; border: 0; height: 22px; accent-color: var(--red); cursor: pointer; display: block; }
+  #planesValue { font-weight: 700; color: var(--red); }
+  .opt { display: grid; grid-template-columns: 18px 1fr; gap: 2px 10px; padding: 10px 14px; border: 1px solid var(--line);
+    border-radius: 10px; margin-bottom: 8px; cursor: pointer; }
+  .opt input { width: 18px; height: 18px; margin: 1px 0 0; padding: 0; accent-color: var(--red); }
+  .opt b { font-weight: 600; } .opt .small { grid-column: 2; }
+  .opt:has(:checked) { border-color: var(--red); background: var(--red-soft); }
+  .opt.off { cursor: default; background: #fafbfc; color: var(--muted); }
+  .tag { font-size: 11.5px; padding: 1px 8px; border-radius: 9px; background: #eceef0; color: #596069; margin-left: 6px; white-space: nowrap; }
+  h4 { margin: 24px 0 0; font-size: 15px; font-weight: 600; }
+  .seg button:disabled { color: #b9bec5; background: #fafbfc; cursor: default; }
+  .scale { display: flex; justify-content: space-between; padding: 0 4px; font-size: 12px; color: var(--muted); }
+  .muted { color: var(--muted); } .small { font-size: 13px; }
+  .hero { font-size: 46px; font-weight: 700; line-height: 1.1; color: var(--red); font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; margin-top: 18px; font-variant-numeric: tabular-nums; }
+  td, th { padding: 8px 0; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+  td:first-child, th:first-child { text-align: left; }
+  tr.total td { font-weight: 700; } tr.group th { font-weight: 600; }
+  .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; }
+  .warn { margin-top: 14px; padding: 9px 12px; border-radius: 8px; background: #fff4e0; border: 1px solid #f0c674; color: #7a4b00; font-size: 13.5px; }
+  .note { margin-top: 14px; padding: 9px 12px; border-radius: 8px; background: #eef4fb; border: 1px solid #bcd3ec; color: #24507c; font-size: 13.5px; }
+  .err { padding: 11px 14px; border-radius: 10px; background: var(--red-soft); color: var(--red-dark); margin-bottom: 16px; }
+  .stale { opacity: .35; }
+  .views { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  #diagram { cursor: grab; user-select: none; -webkit-user-select: none; touch-action: pan-y; border-radius: 8px; }
+  #diagram.turning { cursor: grabbing; }
+  #diagram svg { width: 100%; height: auto; display: block; }
+  .actions { border-top: 1px solid var(--line); padding-top: 26px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .btn { font: inherit; border-radius: 12px; padding: 12px 20px; cursor: pointer; border: 1px solid var(--line); background: #fff;
+    color: var(--ink); font-weight: 500; }
+  .btn:hover { border-color: var(--red); color: var(--red); }
+  .btn.sm { padding: 7px 12px; border-radius: 9px; font-size: 14px; }
+  .btn.primary { flex: 1; background: var(--red); border-color: var(--red); color: #fff; font-size: 17px; font-weight: 600; padding: 16px; border-radius: 30px; }
+  .btn.primary:hover { background: var(--red-dark); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .msg { margin-top: 14px; min-height: 20px; font-size: 14px; color: #22744a; } .msg.bad { color: var(--red-dark); }
+  dialog { border: 0; border-radius: 16px; padding: 26px 28px; width: 440px; max-width: 92vw; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+  dialog::backdrop { background: rgba(20,22,26,.35); }
+  dialog h3 { margin: 0 0 10px; font-family: var(--title); font-size: 20px; }
+  dialog .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+  .danger { background: var(--red); border-color: var(--red); color: #fff; }
+  .stopped { text-align: center; padding: 80px 20px; }
+  @media (max-width: 900px) { .cols, .tables { grid-template-columns: 1fr; gap: 0; } .divide { margin-left: -18px; margin-right: -18px; } .card { padding: 24px 18px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">AI Fabric Modeler</div>
+  <div class="top-actions">
+    <select id="load" style="width:260px" aria-label="Load a saved fabric"><option value="">Load a saved fabric…</option></select>
+    <button class="btn sm" id="delete" disabled>Delete</button>
+    <button class="btn sm" id="reset">Reset</button>
+    <button class="btn sm" id="stop">Stop server</button>
+  </div>
+</header>
+<main id="app"><div class="card">
+  <div class="card-head"><h1 id="title">New Fabric</h1><div class="muted">Results update as you type</div></div>
+  <div class="cols">
+    <div id="form">
+      <section>
+        <h2>Servers and Racks</h2>
+        <label class="f" for="name">Fabric name</label>
+        <div class="namerow">
+          <input id="name" placeholder="e.g. 16K GPU training cluster" maxlength="80">
+          <button class="btn" id="save" type="button">Save fabric</button>
+        </div>
+        <div class="msg" id="saveMsg" role="status"></div>
+        <div class="row2">
+          <div><label class="f" for="gpus_per_server">GPUs per server</label><input type="number" min="1" id="gpus_per_server"></div>
+          <div><label class="f" for="nics_per_gpu">NICs per GPU</label><input type="number" min="1" step="any" id="nics_per_gpu"></div>
+        </div>
+        <label class="f">NIC speed</label>
+        <div class="seg" data-key="nic_speed" data-values="400 800 1600 3200" data-suffix="G"></div>
+        <label class="f" for="servers_per_rack">Servers per rack (1 to 24)</label>
+        <input type="number" min="1" max="24" id="servers_per_rack">
+      </section>
+      <section>
+        <h2>Network</h2>
+        <div class="row3">
+          <div><label class="f" for="tiers">Tiers</label>
+            <select id="tiers"><option>1</option><option>2</option><option>3</option></select></div>
+          <div><label class="f" for="switch_ports">Ports per switch</label>
+            <select id="switch_ports"><option>32</option><option>64</option></select></div>
+          <div><label class="f" for="port_speed">Switch port speed</label>
+            <select id="port_speed"><option value="400">400G</option><option value="800">800G</option><option value="1600">1600G</option><option value="3200">3200G</option></select></div>
+        </div>
+        <div id="fabricBreakout">
+          <label class="f">Switch-to-switch ports <span class="muted small">(subrating)</span></label>
+          <div class="seg" data-key="fabric_breakout" data-values="1 2 4 8"></div>
+          <label class="check"><input type="checkbox" id="grow_fabric"> <span>Let subrating grow the fabric
+            <span class="muted small">Off: only adds links. On: increases radix in the fabric ports.</span></span></label>
+        </div>
+        <label class="f" for="target_gpus">Target GPUs <span class="muted small">(blank for the maximum; tiers scale down to fit)</span></label>
+        <input type="number" min="1" id="target_gpus" placeholder="Maximum">
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>Plane Configuration</h2>
+        <label class="f" for="planes">Number of planes: <output id="planesValue" for="planes"></output></label>
+        <input type="range" min="1" max="8" step="1" id="planes">
+        <div class="scale" id="planesScale" aria-hidden="true"></div>
+        <h4 id="stripingLabel" style="margin-bottom:8px">Plane Striping</h4>
+        <div role="radiogroup" aria-labelledby="stripingLabel">
+          <label class="opt"><input type="radio" name="striping" value="nic"><b>1. NIC-Level Striping</b>
+            <span class="small muted">Each NIC has a dedicated, full-bandwidth link to one Tier 1 switch. A server's NICs are spread across the planes.</span></label>
+          <label class="opt"><input type="radio" name="striping" value="subrate"><b>2. Subrating Interfaces</b>
+            <span class="small muted">Breakout cables on the NIC send its subrated interfaces to different planes.</span></label>
+          <label class="opt"><input type="radio" name="striping" value="lane"><b>3. Lane-Level Striping</b>
+            <span class="small muted">This is an optical solution using optical shuffle boxes to split out optical lanes.</span></label>
+          <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rail Optimized + Planar</b>
+            <span class="small muted">Each NIC number has its own rail of Tier 1 switches. The planes sit above the rails, in Tier 2 and Tier 3.</span></label>
+        </div>
+        <h4>Subrating Interfaces</h4>
+        <label class="f">Tier 1 NIC facing switch ports</label>
+        <div class="seg" data-key="nic_breakout" data-values="1 2 4 8"></div>
+        <div id="nicSubrate">
+          <label class="f">NIC facing Tier 1 ports</label>
+          <div class="seg" data-key="nic_subrate" data-values="1 2 4 8"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <hr class="divide">
+  <section>
+    <h2>Results</h2>
+    <div class="err" id="err" role="alert" hidden></div>
+    <div id="results">
+      <div class="hero" id="gpus"></div><div class="muted" id="gpusLabel"></div>
+      <div class="tables" id="tables"></div>
+      <div id="warnings"></div>
+    </div>
+  </section>
+  <section><h2>Network Diagram</h2>
+    <div class="views">
+      <button class="btn sm" type="button" data-view="0 0">Front View</button>
+      <button class="btn sm" type="button" data-view="60 9">Side View</button>
+      <button class="btn sm" type="button" data-view="75.6 79">Top View</button>
+      <span class="muted small">Drag the diagram to rotate it.</span>
+    </div>
+    <div id="diagram" tabindex="0" role="group" aria-label="Network diagram. Use the arrow keys to rotate it."></div></section>
+  <div class="actions">
+    <button class="btn" id="json">Export JSON</button>
+    <button class="btn" id="svg">Download SVG</button>
+    <button class="btn primary" id="png">Download Diagram</button>
+  </div>
+  <div class="msg" id="msg" role="status"></div>
+</div></main>
+<dialog id="dlg"><h3 id="dlgTitle"></h3><p id="dlgText"></p>
+  <div class="btns"><button class="btn" id="dlgNo">Cancel</button><button class="btn danger" id="dlgYes"></button></div></dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const DEFAULTS = { gpus_per_server: 8, nics_per_gpu: 1, nic_speed: 800, servers_per_rack: 4, tiers: 2, switch_ports: 64,
+  port_speed: 800, nic_breakout: 1, fabric_breakout: 1, grow_fabric: false, planes: 1, striping: "nic", nic_subrate: 1, target_gpus: "" };
+const TIER_COLOR = { 1: "#4a94dc", 2: "#4a6fe0", 3: "#7a4fd0" };
+const NO_SERVER = "The modeler isn't running. Click AI Fabric Modeler in the Dock to start it. Your settings stay on this page.";
+const num = (n) => n.toLocaleString("en-US");
+let subrates = {}, railPlanes = [1, 2, 4, 8], app = {}, params = { ...DEFAULTS }, saved = [], timer, seq = 0, ready = false;
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+  } catch { throw new Error(NO_SERVER); }
+  const d = await r.json();
+  if (!r.ok && r.status !== 409) throw new Error(d.error);
+  return d;
+}
+function say(text, bad, id = "msg") { $(id).textContent = text; $(id).className = bad ? "msg bad" : "msg"; }
+
+for (const seg of document.querySelectorAll(".seg")) {
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", seg.previousElementSibling.textContent);
+  for (const v of seg.dataset.values.split(" ")) {
+    const b = el("button", (seg.dataset.prefix || "") + v + (seg.dataset.suffix || ""));
+    b.type = "button"; b.dataset.v = v;
+    b.addEventListener("click", () => { params[seg.dataset.key] = Number(v); fitSubrates(); show(); update(); });
+    seg.append(b);
+  }
+}
+const inputs = [...document.querySelectorAll("#form input[type=number]")];
+for (const i of inputs) i.addEventListener("input", () => {
+  params[i.id] = i.value;
+  clearTimeout(timer); timer = setTimeout(update, 150);
+});
+for (const r of document.querySelectorAll("[name=striping]"))
+  r.addEventListener("change", () => { params.striping = r.value; fitPlanes(); fitSubrates(); show(); update(); });
+$("grow_fabric").addEventListener("change", (e) => { params.grow_fabric = e.target.checked; update(); });
+// Order matters: the NIC's own subrating decides which switch port options fit.
+const dividesNic = () => ["subrate", "lane"].includes(params.striping); // options that split a NIC into links
+const SUBRATE_KEYS = ["nic_subrate", "nic_breakout", "fabric_breakout"];
+const portSpeed = (key) => key === "nic_subrate" ? params.nic_speed : params.port_speed;
+// Which ways of dividing a switch port can be chosen now.
+function validSubrates(key) {
+  const all = subrates[portSpeed(key)] || [1, 2, 4, 8]; // a 400G port has only 4 lanes
+  if (key !== "nic_breakout") return all;
+  const link = params.nic_speed / (dividesNic() ? params.nic_subrate : 1);
+  return all.filter((n) => params.port_speed / n === link); // both ends of a link run at the same speed
+}
+function fitSubrates() {
+  for (const k of SUBRATE_KEYS) {
+    const valid = validSubrates(k);
+    if (valid.length && !valid.includes(params[k])) params[k] = valid[valid.length - 1];
+  }
+}
+// The plane counts that can be chosen now. The slider moves over their positions in this list.
+const planeStops = () => params.striping === "rail" ? railPlanes : [1, 2, 3, 4, 5, 6, 7, 8];
+const fitPlanes = () => { params.planes = planeStops().filter((n) => n <= params.planes).pop() || 1; };
+function showPlanes() {
+  const stops = planeStops();
+  $("planes").max = stops.length; $("planes").value = stops.indexOf(params.planes) + 1;
+  $("planes").setAttribute("aria-valuetext", params.planes); $("planesValue").textContent = params.planes;
+  $("planesScale").replaceChildren(...stops.map((n) => el("span", n)));
+}
+$("planes").addEventListener("input", () => {
+  params.planes = planeStops()[$("planes").value - 1]; showPlanes(); update();
+});
+const selects = [...document.querySelectorAll("#form select")];
+for (const x of selects) x.addEventListener("change", () => { params[x.id] = Number(x.value); fitSubrates(); show(); update(); });
+$("name").addEventListener("input", () => { $("title").textContent = $("name").value || "New Fabric"; say("", false, "saveMsg"); });
+
+function show() {
+  for (const i of inputs) i.value = params[i.id] ?? "";
+  showPlanes();
+  for (const r of document.querySelectorAll("[name=striping]")) r.checked = r.value === params.striping;
+  for (const key of SUBRATE_KEYS)
+    for (const b of document.querySelector(`[data-key=${key}]`).children) {
+      const n = Number(b.dataset.v), ok = validSubrates(key).includes(n);
+      b.textContent = (subrates[portSpeed(key)] || [n]).includes(n) ? `${n} × ${portSpeed(key) / n}G` : "n/a";
+      b.disabled = !ok;
+    }
+  for (const x of selects) {
+    const v = String(params[x.id]);
+    if (![...x.options].some((o) => o.value === v)) x.append(new Option(v)); // from a fabric saved earlier
+    x.value = v;
+  }
+  for (const seg of document.querySelectorAll(".seg"))
+    for (const b of seg.children) {
+      const on = !b.disabled && Number(b.dataset.v) === Number(params[seg.dataset.key]);
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    }
+  $("grow_fabric").checked = params.grow_fabric === true;
+  $("nicSubrate").hidden = !dividesNic();
+  $("fabricBreakout").hidden = Number(params.tiers) === 1;
+  $("title").textContent = $("name").value || "New Fabric";
+}
+function setReady(ok) {
+  ready = ok;
+  $("results").classList.toggle("stale", !ok); $("diagram").classList.toggle("stale", !ok);
+  for (const id of ["save", "svg", "png"]) $(id).disabled = !ok;
+}
+async function calculate() {
+  const blank = inputs.find((i) => i.id !== "target_gpus" && !i.value);
+  if (blank) throw new Error(`Enter a value for ${document.querySelector(`label[for=${blank.id}]`).textContent}.`);
+  return api("/api/compute", { ...params, view });
+}
+async function update() {
+  const mine = ++seq;
+  try {
+    const d = await calculate();
+    if (mine !== seq) return;
+    render(d.result); $("diagram").innerHTML = d.svg;
+    $("err").hidden = true; setReady(true);
+  } catch (e) {
+    if (mine !== seq) return;
+    $("err").textContent = e.message; $("err").hidden = false; setReady(false);
+  }
+}
+// Rotating: the server draws the diagram at each angle. Ask for one at a time, always the newest angle.
+const view = { turn: 0, tilt: 0 };
+let drawing = false, redraw = false, grab = null;
+async function rotate(turn, tilt) {
+  view.turn = turn; view.tilt = Math.min(79, Math.max(-7, tilt)); // from almost level to straight down
+  redraw = true;
+  if (drawing || !ready) return;
+  drawing = true;
+  try {
+    while (redraw) {
+      redraw = false;
+      const mine = seq, d = await api("/api/compute", { ...params, view });
+      if (mine === seq) $("diagram").innerHTML = d.svg;
+    }
+    say("");
+  } catch (e) { say(e.message, true); } finally { drawing = false; }
+}
+$("diagram").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !ready) return;
+  grab = { x: e.clientX, y: e.clientY, ...view };
+  $("diagram").setPointerCapture(e.pointerId); $("diagram").classList.add("turning");
+});
+$("diagram").addEventListener("pointermove", (e) => {
+  if (grab) rotate(grab.turn - (e.clientX - grab.x) * .3, grab.tilt + (e.clientY - grab.y) * .3);
+});
+for (const t of ["pointerup", "pointercancel"])
+  $("diagram").addEventListener(t, () => { grab = null; $("diagram").classList.remove("turning"); });
+$("diagram").addEventListener("keydown", (e) => {
+  const step = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] }[e.key];
+  if (step) { e.preventDefault(); rotate(view.turn + step[0], view.tilt + step[1]); }
+});
+for (const b of document.querySelectorAll("[data-view]"))
+  b.addEventListener("click", () => rotate(...b.dataset.view.split(" ").map(Number)));
+
+function render(r) {
+  $("gpus").textContent = num(r.gpus);
+  $("gpusLabel").textContent = r.params.target_gpus ? `GPUs in this design (maximum ${num(r.max_gpus)} with ${r.params.tiers} tier${r.params.tiers > 1 ? "s" : ""})` : "GPUs supported";
+  const tables = []; let rows;
+  const group = (t) => { rows = el("table"); tables.push(rows); const tr = el("tr", undefined, "group"); const th = el("th", t); th.colSpan = 2; tr.append(th); rows.append(tr); };
+  const row = (label, v, cls, color) => {
+    const tr = el("tr", undefined, cls), td = el("td");
+    if (color) { const d = el("span", undefined, "dot"); d.style.background = color; td.append(d); }
+    td.append(label); tr.append(td, el("td", num(v))); rows.append(tr);
+  };
+  group("Switches");
+  for (const [t, c] of Object.entries(r.switches_by_tier)) row(`Tier ${t}`, c, "", TIER_COLOR[t]);
+  row("Total switches", r.total_switches, "total");
+  if (r.rails) {
+    group("Rails and planes");
+    row("Rails", r.rails); row("Tier 1 switches per rail", r.rail_groups);
+    row("GPU rail cluster size", r.rail_cluster_gpus); row("GPU rail clusters", r.rail_groups);
+    if (r.tiers > 1) row("Planes", r.params.planes);
+    for (const [t, c] of Object.entries(r.switches_per_plane)) row(`Tier ${t} switches per plane`, c);
+  }
+  group("Network links");
+  row("Server NIC to Tier 1", r.nic_links);
+  for (const [k, c] of Object.entries(r.switch_links)) row(k.replace("-", " to ").replaceAll("T", "Tier "), c);
+  row("Total links", r.total_links, "total");
+  group("Servers and racks");
+  row("Servers", r.servers); row("Racks", r.racks); row("NICs", r.nics);
+  if (r.links_per_nic > 1) {
+    const lo = Math.floor(r.links_per_server / r.params.planes), hi = Math.ceil(r.links_per_server / r.params.planes);
+    row(`NIC links per server (${r.nic_link_speed}G)`, r.links_per_server);
+    row("NIC links per server, per plane", hi === lo ? lo : `${lo} to ${hi}`);
+  }
+  row("GPUs per rack", r.gpus_per_rack); row("NICs per rack", r.nics_per_rack);
+  $("tables").replaceChildren(...tables); $("tables").classList.toggle("four", tables.length > 3);
+  $("warnings").replaceChildren(...r.notes.map((n) => el("div", n, "note")), ...r.warnings.map((w) => el("div", w, "warn")));
+}
+
+function download(blob, ext) {
+  const a = el("a"); a.href = URL.createObjectURL(blob);
+  a.download = ($("name").value.trim().replace(/[^\w -]+/g, "") || "fabric") + ext;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+// A profile for troubleshooting. It can always be exported, also when the settings give an error.
+// "name" and "params" are as in a saved fabric, so a copy in the fabrics folder can be opened in the app.
+$("json").addEventListener("click", async () => {
+  const p = { name: $("name").value.trim() || "Unnamed fabric", params: { ...params }, app: { name: "AI Fabric Modeler", ...app },
+    exported: new Date().toISOString(), view: { ...view }, error: null, result: null };
+  try {
+    ({ params: p.params, ...p.result } = (await calculate()).result);
+  } catch (e) { p.error = e.message; }
+  download(new Blob([JSON.stringify(p, null, 2) + "\n"], { type: "application/json" }), " profile.json");
+});
+const svgText = () => new XMLSerializer().serializeToString($("diagram").firstElementChild);
+$("svg").addEventListener("click", () => download(new Blob([svgText()], { type: "image/svg+xml" }), ".svg"));
+$("png").addEventListener("click", () => {
+  const img = new Image(), [, , w, h] = $("diagram").firstElementChild.getAttribute("viewBox").split(" ").map(Number);
+  img.onload = () => {
+    const c = el("canvas"); c.width = w * 2; c.height = h * 2;
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    c.toBlob((b) => b ? download(b, ".png") : say("Could not make the picture. Try Download SVG.", true));
+  };
+  img.onerror = () => say("Could not make the picture. Try Download SVG.", true);
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText());
+});
+
+async function refreshSaved() {
+  saved = await api("/api/fabrics");
+  $("load").replaceChildren(new Option("Load a saved fabric…", ""), ...saved.map((f, i) => new Option(f.name, i)));
+  showDelete();
+}
+const showDelete = () => { $("delete").disabled = !saved[$("load").value]; };
+let confirmed;
+function ask(title, text, button, action) {
+  $("dlgTitle").textContent = title; $("dlgText").textContent = text; $("dlgYes").textContent = button;
+  confirmed = action; $("dlg").showModal();
+}
+async function save(overwrite) {
+  try {
+    const d = await api("/api/save", { name: $("name").value, params, overwrite });
+    if (d.exists) return ask("Overwrite fabric?", `A fabric named "${d.name}" is already saved.`, "Overwrite", () => save(true));
+    say(`Saved to ${d.file}`, false, "saveMsg"); await refreshSaved();
+    $("load").value = saved.findIndex((f) => `fabrics/${f.file}` === d.file); showDelete(); // so that it can be deleted
+  } catch (e) { say(e.message, true, "saveMsg"); }
+}
+$("save").addEventListener("click", () => save(false));
+$("dlgNo").addEventListener("click", () => $("dlg").close());
+$("dlgYes").addEventListener("click", () => { $("dlg").close(); confirmed(); });
+$("delete").addEventListener("click", () => {
+  const f = saved[$("load").value]; if (!f) return;
+  ask("Delete fabric?", `"${f.name}" will be permanently deleted from your saved fabrics.`, "Delete", async () => {
+    try {
+      await api("/api/delete", { file: f.file });
+      say(`Deleted "${f.name}". Its settings stay on this page until you change them.`, false, "saveMsg");
+    } catch (e) { say(e.message, true, "saveMsg"); }
+    await refreshSaved().catch(() => {});
+  });
+});
+$("load").addEventListener("change", () => {
+  showDelete();
+  const f = saved[$("load").value]; if (!f) return;
+  params = { ...DEFAULTS, ...f.params }; $("name").value = f.name; say("", false, "saveMsg"); fitSubrates(); show(); update();
+});
+$("reset").addEventListener("click", () => { params = { ...DEFAULTS }; $("name").value = ""; $("load").value = ""; showDelete(); say("", false, "saveMsg"); show(); update(); });
+$("stop").addEventListener("click", async () => {
+  await api("/api/shutdown", {}).catch(() => {});
+  clearInterval(beat);
+  const c = el("div", undefined, "card stopped");
+  c.append(el("h1", "Server stopped"), el("p", "Click AI Fabric Modeler in the Dock to start it again.", "muted"));
+  $("app").replaceChildren(c); document.querySelector(".top-actions").hidden = true;
+});
+const ping = () => { if (!document.hidden && !ready) update(); return fetch("/api/ping").catch(() => {}); };
+const beat = setInterval(ping, 30000);
+window.addEventListener("focus", ping);
+async function start() {
+  const o = await api("/api/options");
+  subrates = o.subrates; railPlanes = o.rail_planes; app = { build: o.build, python: o.python };
+  for (const r of document.querySelectorAll("[name=striping]")) {
+    const on = o.striping.includes(r.value), box = r.closest(".opt");
+    r.disabled = !on; box.classList.toggle("off", !on);
+    if (!on) box.querySelector("b").append(el("span", "Not available yet", "tag"));
+  }
+  show(); await refreshSaved();
+}
+show(); update(); start().catch((e) => say(e.message, true));
+</script>
+</body>
+</html>
