@@ -1,0 +1,201 @@
+"""Draws a rail design: low rail panels over one rack, with upright planes for Tier 2 and Tier 3 crossing above them."""
+from __future__ import annotations
+
+from html import escape
+from math import atan2, cos, degrees, radians, sin
+
+from .diagram import (DEEP, HIGH, INK, KEY_X, LAST_LINE, LAST_TIER, MAX_ROWS, MUTED, PLANE_LINE, SERVER_LINE, START_TILT,
+                      START_TURN, TIER, W, WIDE, _sample)
+from .engine import FabricResult
+
+COLORS = ["#2f6fd0", "#d9622f", "#1f8f6b", "#b3398c", "#7a4fd0", "#b8860b", "#c03a4a", "#17849c",
+          "#5c7f1f", "#8a5a2b", "#4d5fb3", "#c2487a", "#2c9a3f", "#96602f", "#64748b", "#a04fc4"]
+LOW, TOP = 8, 62  # bottom and top of a rail panel above the rack
+PLANE_LOW, PLANE_TOP = 315, 435  # the same for a plane with Tier 2 only, high enough to clear the rails
+TIER_GAP = 130  # from Tier 2 up to Tier 3 inside a plane
+NODES = 4  # switches drawn per tier in every plane
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count:,} {word}{'s' * (count != 1)}"
+
+
+def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
+    """turn and tilt rotate the view, in degrees from the starting view."""
+    p = r.params
+    tiers, servers = r.tiers, p["servers_per_rack"]
+    planes = p["planes"] if tiers > 1 else 0
+    rails = _sample(r.rails, MAX_ROWS)  # too many to draw: the first ones and the last
+    step = 22 if len(rails) <= 8 else 17
+    height = max(560 if tiers == 1 else 790 + TIER_GAP * (tiers - 1), 594 + 56 * (tiers - 1) + step * len(rails))
+    ceiling = PLANE_TOP + TIER_GAP * (tiers - 2) if planes else TOP
+    yaw, pitch = radians(START_TURN + turn), radians(min(90, max(4, START_TILT + tilt)))
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" width="{W}" height="{height}" '
+           'font-family="Helvetica Neue, Helvetica, Arial, sans-serif">', f'<rect width="{W}" height="{height}" fill="#ffffff"/>']
+    add = out.append
+
+    # u runs along the servers, v goes back along the NICs, z is up.
+    def flat(u, v, z=0.0):
+        return (WIDE * cos(yaw) * (u - .5) + DEEP * sin(yaw) * (v - .5),
+                sin(pitch) * (WIDE * sin(yaw) * (u - .5) - DEEP * cos(yaw) * (v - .5)) - HIGH * cos(pitch) * z)
+
+    ends = [flat(u, v, z) for u in (-.03, 1.03) for v in (-.04, 1.04) for z in (0, ceiling)]
+    xs, ys = [e[0] for e in ends], [e[1] for e in ends]
+    scale = min(1.05, (KEY_X - 65) / (max(xs) - min(xs)), (height - 170) / (max(ys) - min(ys)))
+    ox, oy = KEY_X / 2 - scale * (min(xs) + max(xs)) / 2, (height + 30) / 2 - scale * (min(ys) + max(ys)) / 2
+
+    def pt(u, v, z=0.0):
+        x, y = flat(u, v, z)
+        return x * scale + ox, y * scale + oy
+
+    def poly(points, fill, stroke, width=1.5, opacity=1.0):
+        d = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+        add(f'<polygon points="{d}" fill="{fill}" fill-opacity="{opacity}" stroke="{stroke}" stroke-width="{width}"/>')
+
+    def line(a, b, color, opacity):
+        add(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{color}" stroke-opacity="{opacity:.2f}"/>')
+
+    def switch(at, color):
+        add(f'<circle cx="{at[0]:.1f}" cy="{at[1]:.1f}" r="{8.5 * max(scale, .8):.1f}" fill="{color}" stroke="#ffffff" stroke-width="1.2"/>')
+
+    def text(x, y, s, size=14, color=INK, weight=400):
+        add(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{color}" font-weight="{weight}">{escape(s)}</text>')
+
+    def upright(a, b):
+        """Angle of text that runs along a-b and is never upside down."""
+        return (degrees(atan2(b[1] - a[1], b[0] - a[0])) + 90) % 180 - 90
+
+    def label(a, b, s, size, color, dy=-6, higher_end=True):
+        """Text along edge a-b, from its higher end or else its left one."""
+        left, right = sorted([a, b])
+        at_left = left[1] <= right[1] or not higher_end
+        x, y = left if at_left else right
+        add(f'<text transform="translate({x:.1f} {y:.1f}) rotate({upright(a, b):.2f})" x="{4 if at_left else -4}" y="{dy}" font-size="{size}" '
+            f'fill="{color}" font-weight="700" text-anchor="{"start" if at_left else "end"}">{escape(s)}</text>')
+
+    def edge_label(a, b, s, size):
+        """Text centered on a floor edge, outside the rack."""
+        x, y, mid, angle = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, pt(.5, .5), upright(a, b)
+        above = (y - mid[1]) * cos(radians(angle)) < (x - mid[0]) * sin(radians(angle))
+        add(f'<text transform="translate({x:.1f} {y:.1f}) rotate({angle:.2f})" y="{-7 if above else size + 3}" font-size="{size}" '
+            f'fill="{PLANE_LINE}" font-weight="600" text-anchor="middle">{s}</text>')
+
+    text(40, 42, f"{r.gpus:,} GPU fabric, rail optimized", 26, INK, 700)
+    above = "" if not planes else f", {_plural(planes, 'plane')}"
+    text(40, 66, f"{_plural(tiers, 'tier')}, {_plural(r.rails, 'rail')}{above}, {_plural(r.total_switches, 'switch').replace('switchs', 'switches')}, "
+                 f"{r.total_links:,} links, {p['nic_speed']}G NICs", 15, MUTED)
+
+    # Rack floor
+    poly([pt(-.03, -.04), pt(1.03, -.04), pt(1.03, 1.04), pt(-.03, 1.04)], "#f8f9fc", "#d9dfe9")
+    sw = 1 / servers
+    gutter = min(sw * .14, .02)
+    for s in range(servers):
+        a, b = s * sw + gutter, (s + 1) * sw - gutter
+        poly([pt(a, 0), pt(b, 0), pt(b, 1), pt(a, 1)], "#ffffff", SERVER_LINE)
+    rows = [((i + .5) / len(rails), rail, COLORS[i % len(COLORS)]) for i, rail in enumerate(rails)]
+    nic_x = [(s + .5) * sw for s in range(servers)]
+    for v, _, color in rows:
+        for u in nic_x:
+            x, y = pt(u, v)
+            add(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{4.2 if len(rails) <= 8 else 3.2}" fill="{color}"/>')
+
+    # Rails, far to near. Each has one Tier 1 switch for the servers of this rack.
+    hubs = [pt(.5, v, TOP - 15) for v, _, _ in rows]
+    inside = abs(cos(yaw)) > .7 and pitch < radians(35)  # else the panels are seen from their end or from above
+    for (v, rail, color), hub in sorted(zip(rows, hubs), key=lambda x: x[0][0], reverse=cos(yaw) >= 0):
+        for u in nic_x:
+            line(pt(u, v), hub, color, .5)
+        poly([pt(-.02, v, LOW), pt(1.02, v, LOW), pt(1.02, v, TOP), pt(-.02, v, TOP)], color, color, 1.8, .16)
+        switch(hub, color)
+        if inside:
+            label(pt(-.02, v, TOP - 16), pt(1.02, v, TOP - 16), f"Rail {rail + 1}", 11 if len(rails) <= 8 else 9, color, 1, False)
+        else:
+            label(pt(-.02, v, TOP), pt(1.02, v, TOP), f"Rail {rail + 1}", 13 if len(rails) <= 8 else 10, color)
+
+    # Planes, far to near. They cross every rail at a right angle.
+    z = (PLANE_LOW + PLANE_TOP) / 2 + 8
+    faint = min(1, 8 / len(rails)) ** .5
+    for i in sorted(range(planes), reverse=sin(yaw) < 0):
+        u, last = (i + .5) / planes, planes > 1 and i == planes - 1
+        edge, fill, tone = (LAST_LINE, "#fdeee8", LAST_TIER) if last else (PLANE_LINE, "#e8f2fb", TIER)
+        lower = [pt(u, (j + .5) / NODES, z) for j in range(NODES)]
+        upper = [pt(u, (j + .5) / NODES, z + TIER_GAP) for j in range(NODES)] if tiers == 3 else []
+        for hub in hubs:
+            for node in lower:
+                line(hub, node, tone[2], {1: .6, 2: .5, 4: .38}.get(planes, .24) * faint)
+        poly([pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), pt(u, 1, ceiling), pt(u, 0, ceiling)], fill, edge, 1.8, .3)
+        for node in lower:
+            for top in upper:
+                line(node, top, tone[2], .75 if planes <= 4 else .55)
+        for node in lower:
+            switch(node, tone[2])
+        for node in upper:
+            switch(node, tone[3])
+        label(pt(u, 0, ceiling), pt(u, 1, ceiling), f"Plane {i + 1}", 15, edge, -7)
+    if planes:  # again, so that the links do not cover the rail switches
+        for (_, _, color), hub in zip(rows, hubs):
+            switch(hub, color)
+
+    front = -.04 if cos(yaw) >= 0 else 1.04
+    near = (0, .5) if cos(yaw) >= 0 else (1, .5)
+    side = 1 - gutter if sin(yaw) >= 0 else gutter
+    edge_label(pt(-.03, front), pt(1.03, front), "Rack", 16)
+    edge_label(pt(side, near[0]), pt(side, near[1]), "Server", 14)
+
+    # Key, on the right
+    x, y = KEY_X, 120
+    for t in range(tiers, 0, -1):
+        count = r.switches_by_tier[t]
+        text(x, y, f"Tier {t}: {count:,} switch{'es' * (count != 1)}", 16, INK, 700)
+        text(x, y + 22, f"{count // r.rails:,} for each rail" if t == 1 else f"{_plural(planes, 'plane')}, {r.switches_per_plane[t]:,} in each"
+             if planes > 1 else "in 1 plane", 14)
+        y += 56 if t > 1 else 32
+    for _, rail, color in rows:
+        y += step
+        add(f'<circle cx="{x + 8}" cy="{y - 5}" r="6" fill="{color}"/>')
+        text(x + 24, y, f"Rail {rail + 1}: NIC {rail + 1}", 14)
+    y += 36
+    text(x, y, "GPU Rail Cluster Size", 16, INK, 700)
+    text(x, y + 22, f"{r.rail_cluster_gpus:,} GPUs", 14)
+    y += 54
+    text(x, y, "GPU Rail Clusters", 16, INK, 700)
+    lines = [f"{r.rail_groups:,} in the total fabric"]
+    last = r.gpus - (r.rail_groups - 1) * r.rail_cluster_gpus
+    if last < r.rail_cluster_gpus:
+        lines.append(f"{'Last cluster has' if r.rail_groups > 1 else 'This design uses'} {last:,} GPUs")
+    for s in lines:
+        y += 22
+        text(x, y, s, 14)
+    y += 36
+    text(x, y, "Links", 16, INK, 700)
+    for name, c in reversed(list(r.switch_links.items())):
+        y += 22
+        text(x, y, f"{name.replace('-', ' to ').replace('T', 'Tier ')}: {c:,}", 14)
+    y += 22
+    text(x, y, f"NIC to Tier 1: {r.nic_links:,}", 14)
+    y += 36
+    text(x, y, _plural(r.racks, "rack"), 16, INK, 700)
+    for s in (_plural(r.servers, "server"), f"{_plural(servers, 'server')} per rack", f"{_plural(p['gpus_per_server'], 'GPU')} per server",
+              f"{_plural(r.rails, 'NIC')} per server"):
+        y += 21
+        text(x, y, s, 14)
+
+    note = "Drawing shows 1 rack"
+    if len(rails) < r.rails:
+        note += f", {len(rails)} of {r.rails} rails"
+    if planes:
+        note += f", and always {NODES} switches per tier in each plane"
+    note += ". "
+    if r.rail_groups > 1:
+        ports = (p["switch_ports"] if tiers == 1 else p["switch_ports"] // 2) * p["nic_breakout"]
+        note += f"Every {ports} servers share one Tier 1 switch per rail, forming one GPU rail cluster."
+    else:
+        note += "All servers share one Tier 1 switch per rail."
+    text(40, height - 18, note, 13, MUTED)
+    if tiers == 3:
+        reach = r.switches_by_tier[3] * r.pods_per_plane // r.switches_by_tier[2]
+        if reach < r.switches_per_plane[3]:
+            text(40, height - 38, f"Inside a plane, the lines are simplified: each Tier 2 switch connects to {reach} of the plane's "
+                                  f"{r.switches_per_plane[3]:,} Tier 3 switches.", 13, MUTED)
+    add("</svg>")
+    return "\n".join(out)
