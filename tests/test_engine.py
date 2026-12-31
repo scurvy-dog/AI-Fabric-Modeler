@@ -5,7 +5,8 @@ import unittest
 import xml.dom.minidom
 
 from fabric_modeler import FabricError, FabricParams, compute, render_svg
-from fabric_modeler.engine import INTERFACES, subrates
+from fabric_modeler.engine import INTERFACES, PORT_SPEEDS, STRIPING, subrates
+from fabric_modeler.xpus import XPUS
 
 
 def wire(p, r):
@@ -117,6 +118,19 @@ class Rails(unittest.TestCase):
                             reach = {b for a in reach for b in near[a] if b[0] < a[0]}
                         self.assertEqual(len(reach), r.switches_by_tier[1])
         self.assertGreater(done, 150)
+
+    def test_three_nics_per_gpu(self):
+        """3 x 800G per GPU: 24 rails with 8 GPUs per server, 12 with 4."""
+        for gpus, tiers, want in ((8, 1, (512, 24, 512, 1)), (8, 2, (512, 24, 256, 2)), (8, 3, (21760, 24, 256, 85)),
+                                  (4, 1, (256, 12, 256, 1)), (4, 2, (640, 12, 128, 5)), (4, 3, (21760, 12, 128, 170))):
+            p, r = self.make(gpus_per_server=gpus, nics_per_gpu=3, tiers=tiers, planes=4)
+            self.assertEqual((r.gpus, r.rails, r.rail_cluster_gpus, r.rail_groups), want)
+            up, dn, _ = cable_rails(p, r)
+            self.assertEqual({t: sum(1 for s in dn if s[0] == t) for t in r.switches_by_tier}, r.switches_by_tier)
+            self.assertLessEqual(max(dn.values()), 64)
+        for planes, tiers, gpus in ((3, 1, 64), (3, 2, 2048), (3, 3, 65536)):  # one NIC of every GPU in each plane
+            r = compute(FabricParams(nics_per_gpu=3, planes=planes, tiers=tiers))
+            self.assertEqual((r.gpus, r.nic_links, r.warnings), (gpus, 3 * gpus, []))
 
     def test_rail_clusters(self):
         """A cluster is the servers under one set of rail switches."""
@@ -250,15 +264,30 @@ class Engine(unittest.TestCase):
     def test_rejects_bad_input(self):
         for bad in (dict(nics_per_gpu=.5), dict(nic_speed=100), dict(servers_per_rack=25), dict(tiers=4),
                     dict(planes=9), dict(planes=9, nics_per_gpu=2), dict(striping="rail", planes=3), dict(striping="rail", nic_breakout=2), dict(striping="rail", gpus_per_server=72), dict(striping="x"),
-                    dict(port_speed=400, nic_breakout=8), dict(port_speed=500), dict(switch_ports=63), dict(nic_breakout=3), dict(target_gpus=10**7)):
+                    dict(port_speed=400, nic_breakout=8), dict(port_speed=500), dict(port_speed=200, nic_speed=200), dict(switch_ports=63), dict(nic_breakout=3), dict(target_gpus=10**7)):
             with self.assertRaises(FabricError, msg=bad):
                 compute(FabricParams(**bad))
 
     def test_interface_combinations(self):
         combos = {s: [f"{n}x{s // n}" for n in subrates(s)] for s in INTERFACES}
         self.assertEqual(combos, {
+            200: ["1x200", "2x100"],
             400: ["1x400", "2x200", "4x100"], 800: ["1x800", "2x400", "4x200", "8x100"],
             1600: ["1x1600", "2x800", "4x400", "8x200"], 3200: ["1x3200", "2x1600", "4x800", "8x400"]})
+
+    def test_every_xpu(self):
+        """The recommended NICs of every XPU give a working fabric with every striping option."""
+        self.assertEqual({x: speed * n for x, (speed, n) in XPUS.items() if speed * n > 800}, {"Nvidia R200": 1600, "AMD MI455X": 2400})
+        for (name, (speed, n)), striping, tiers in itertools.product(XPUS.items(), STRIPING, (1, 2, 3)):
+            r = compute(FabricParams(xpu=name, nic_speed=speed, nics_per_gpu=n, nic_breakout=800 // speed, tiers=tiers, striping=striping))
+            self.assertEqual((r.nics, r.params["xpu"]), (r.gpus * n, name))
+            self.assertLessEqual(r.nic_links * speed, r.switches_by_tier[1] * (64 if tiers == 1 else 32) * 800)
+            if tiers == 2:
+                xml.dom.minidom.parseString(render_svg(r))
+
+    def test_fabrics_saved_earlier_still_open(self):
+        old = {k: v for k, v in vars(FabricParams(servers_per_rack=24)).items() if k != "xpu"}
+        self.assertEqual(compute(FabricParams.from_dict(old)).params, {**old, "xpu": ""})
 
     def test_nic_level_striping(self):
         """Every NIC keeps one full-speed link, whatever the number of planes."""
@@ -287,7 +316,7 @@ class Engine(unittest.TestCase):
         """Every subrated link lands on a port of its own speed, and no plane is over-filled."""
         tried = 0
         for nic, port, bi, bn, planes, gpus in itertools.product(
-                INTERFACES, INTERFACES, (1, 2, 4, 8), (1, 2, 4, 8), (1, 2, 3, 8), (1, 4, 8)):
+                INTERFACES, PORT_SPEEDS, (1, 2, 4, 8), (1, 2, 4, 8), (1, 2, 3, 8), (1, 4, 8)):
             p = FabricParams(gpus_per_server=gpus, nic_speed=nic, port_speed=port, striping="subrate",
                              nic_subrate=bi, nic_breakout=bn, planes=planes)
             fits = bi in subrates(nic) and bn in subrates(port) and nic // bi == port // bn and gpus * bi >= planes
@@ -322,7 +351,7 @@ class Engine(unittest.TestCase):
 
     def test_nic_striping_needs_matching_speed(self):
         """Exactly one NIC-facing option fits when the port is at least as fast as the NIC, otherwise none."""
-        for port, nic in itertools.product(INTERFACES, INTERFACES):
+        for port, nic in itertools.product(PORT_SPEEDS, INTERFACES):
             fits = []
             for n in subrates(port):
                 try:
@@ -330,7 +359,7 @@ class Engine(unittest.TestCase):
                     fits.append(n)
                 except FabricError:
                     pass
-            self.assertEqual(fits, [port // nic] if port >= nic else [])
+            self.assertEqual(fits, [port // nic] if port >= nic and port // nic in subrates(port) else [])
 
     def test_diagram_is_valid_xml(self):
         for tiers, planes, spr, npg in itertools.product((1, 2, 3), (1, 2, 8), (1, 24), (1, 4)):

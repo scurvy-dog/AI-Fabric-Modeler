@@ -34,7 +34,8 @@ from fractions import Fraction
 from typing import Dict, List, Optional
 
 # Interface speed (Gbps) -> (lanes, Gbps per lane)
-INTERFACES = {400: (4, 100), 800: (8, 100), 1600: (8, 200), 3200: (8, 400)}
+INTERFACES = {200: (2, 100), 400: (4, 100), 800: (8, 100), 1600: (8, 200), 3200: (8, 400)}
+PORT_SPEEDS = (400, 800, 1600, 3200)  # switch ports; 200G is a NIC speed only
 MAX_PLANES = 8
 # How a server's NICs are striped over the planes. Only the ones in IMPLEMENTED can be calculated.
 STRIPING = {
@@ -46,7 +47,7 @@ STRIPING = {
 IMPLEMENTED = ("nic", "subrate", "lane", "rail")
 RAIL_PLANES = (1, 2, 4, 8)  # planes of a rail design: uplinks divide evenly over these
 DIVIDES_NIC = ("subrate", "lane")  # the same math: breakout cables or optical shuffle boxes split each NIC into links
-MAX_SERVERS_PER_RACK = 24
+MAX_SERVERS_PER_RACK = 24  # the page offers 1 to 21; fabrics saved before that can have up to 24
 MAX_SWITCH_PORTS = 4096
 
 
@@ -62,6 +63,7 @@ class FabricError(ValueError):
 
 @dataclass
 class FabricParams:
+    xpu: str = ""  # the XPU picked on the page; a label only, since the NIC settings below are what counts
     gpus_per_server: int = 8
     nics_per_gpu: float = 1
     nic_speed: int = 800
@@ -85,7 +87,7 @@ class FabricParams:
             v = d.get(f.name)
             if v is None or v == "":
                 continue
-            if f.name == "striping":
+            if f.name in ("striping", "xpu"):
                 out[f.name] = str(v)
                 continue
             if f.name == "grow_fabric":
@@ -138,9 +140,9 @@ class FabricParams:
             raise FabricError(f"switch ports must be at most {MAX_SWITCH_PORTS}.")
         if self.nics_per_gpu < 1:
             raise FabricError("There must be at least one NIC per GPU.")
-        for label, speed in (("NIC", self.nic_speed), ("Switch port", self.port_speed)):
-            if speed not in INTERFACES:
-                raise FabricError(f"{label} speed must be one of {', '.join(f'{s}G' for s in INTERFACES)}.")
+        for label, speed, valid in (("NIC", self.nic_speed, INTERFACES), ("Switch port", self.port_speed, PORT_SPEEDS)):
+            if speed not in valid:
+                raise FabricError(f"{label} speed must be one of {', '.join(f'{s}G' for s in valid)}.")
         if self.servers_per_rack > MAX_SERVERS_PER_RACK:
             raise FabricError(f"A rack holds 1 to {MAX_SERVERS_PER_RACK} servers.")
         if self.tiers not in (1, 2, 3):
@@ -182,8 +184,8 @@ class FabricParams:
         elif self.planes > self.links_per_server:
             unit = "NICs" if self.striping == "nic" else "NIC links"
             raise FabricError(
-                f"With {STRIPING[self.striping]}, {self.planes} planes need at least {self.planes} {unit} per server, "
-                f"but there are {self.links_per_server}."
+                f"With {STRIPING[self.striping]}, {self.planes} planes need at least {self.planes} {unit} per server. "
+                f"This design has {self.links_per_server}."
             )
         if self.target_gpus is not None and self.target_gpus < 1:
             raise FabricError("Target GPUs must be at least 1.")

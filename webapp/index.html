@@ -35,12 +35,12 @@
   input, select { width: 100%; font: inherit; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px;
     background: #fff; color: var(--ink); }
   input:focus, select:focus { outline: 2px solid var(--red-soft); border-color: var(--red); }
-  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: end; }
   .namerow { display: flex; gap: 10px; } .namerow input { flex: 1; min-width: 0; } .namerow .btn { white-space: nowrap; border-radius: 10px; padding: 10px 16px; }
   #saveMsg { margin-top: 6px; min-height: 0; font-size: 13px; }
-  .check { display: flex; gap: 10px; margin: 12px 0 0; cursor: pointer; } .check .small { display: block; margin-top: 2px; }
+  .check { display: flex; gap: 10px; margin: 18px 0 8px; font-weight: 500; cursor: pointer; } .check .small { display: block; margin-top: 2px; font-weight: 400; } .check:has(:disabled) { color: var(--muted); cursor: default; }
   .check input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--red); flex: none; }
-  .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 14px; align-items: end; }
+  .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 14px; align-items: end; } .row3 input, .row3 select { height: 45px; }
+  .total { margin-top: 8px; font-size: 13.5px; color: var(--muted); } .total b { color: var(--red); }
   .divide { border: 0; height: 3px; margin: 6px -36px 34px; background: linear-gradient(90deg, transparent, var(--red) 12%, var(--red) 88%, transparent); }
   .tables { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 40px; align-items: start; }
   @media (min-width: 1000px) { .tables.four { grid-template-columns: repeat(4, 1fr); gap: 0 28px; } }
@@ -48,6 +48,7 @@
   .seg button { flex: 1; border: 0; background: #fff; padding: 11px 6px; font: inherit; cursor: pointer; color: var(--ink);
     border-right: 1px solid var(--line); }
   .seg button:last-child { border-right: 0; }
+  .seg button.on:disabled { background: #e4e6e9; color: #7b828a; }
   .seg button.on { background: var(--red); color: #fff; }
   .seg button:focus-visible { outline: 2px solid var(--red-dark); outline-offset: -3px; }
   input[type=range] { padding: 0; margin: 4px 0 0; border: 0; height: 22px; accent-color: var(--red); cursor: pointer; display: block; }
@@ -110,21 +111,27 @@
   <div class="cols">
     <div id="form">
       <section>
-        <h2>Servers and Racks</h2>
+        <h2>Server / XPU / NIC</h2>
         <label class="f" for="name">Fabric name</label>
         <div class="namerow">
           <input id="name" placeholder="e.g. 16K GPU training cluster" maxlength="80">
           <button class="btn" id="save" type="button">Save fabric</button>
         </div>
         <div class="msg" id="saveMsg" role="status"></div>
-        <div class="row2">
+        <label class="f" for="xpu">XPU <span class="muted small" id="xpuHint"></span></label>
+        <select id="xpu"><option value="">Choose an XPU to fill in its NICs…</option></select>
+        <div class="row3">
           <div><label class="f" for="gpus_per_server">GPUs per server</label><input type="number" min="1" id="gpus_per_server"></div>
           <div><label class="f" for="nics_per_gpu">NICs per GPU</label><input type="number" min="1" step="any" id="nics_per_gpu"></div>
+          <div><label class="f" for="servers_per_rack">Servers per rack</label>
+            <select id="servers_per_rack"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option></select></div>
         </div>
+        <div class="total" id="nicTotal" role="status"></div>
         <label class="f">NIC speed</label>
-        <div class="seg" data-key="nic_speed" data-values="400 800 1600 3200" data-suffix="G"></div>
-        <label class="f" for="servers_per_rack">Servers per rack (1 to 24)</label>
-        <input type="number" min="1" max="24" id="servers_per_rack">
+        <div class="seg" data-key="nic_speed" data-values="200 400 800 1600 3200" data-suffix="G"></div>
+        <label class="check"><input type="checkbox" id="nicOn"> <span>Enable NIC subrating
+          <span class="muted small" id="nicOnHint"></span></span></label>
+        <div class="seg" data-key="nic_subrate" data-values="1 2 4 8" aria-label="NIC subrating"></div>
       </section>
       <section>
         <h2>Network</h2>
@@ -136,12 +143,12 @@
           <div><label class="f" for="port_speed">Switch port speed</label>
             <select id="port_speed"><option value="400">400G</option><option value="800">800G</option><option value="1600">1600G</option><option value="3200">3200G</option></select></div>
         </div>
-        <div id="fabricBreakout">
-          <label class="f">Switch-to-switch ports <span class="muted small">(subrating)</span></label>
-          <div class="seg" data-key="fabric_breakout" data-values="1 2 4 8"></div>
-          <label class="check"><input type="checkbox" id="grow_fabric"> <span>Let subrating grow the fabric
-            <span class="muted small">Off: only adds links. On: increases radix in the fabric ports.</span></span></label>
-        </div>
+        <label class="check"><input type="checkbox" id="fabricOn"> <span>Enable switch fabric link subrating
+          <span class="muted small" id="fabricOnHint"></span></span></label>
+        <div class="seg" data-key="fabric_breakout" data-values="1 2 4 8" aria-label="Switch fabric link subrating"></div>
+        <label class="check"><input type="checkbox" id="hostOn"> <span>Enable T1 subrating towards hosts
+          <span class="muted small" id="hostOnHint"></span></span></label>
+        <div class="seg" data-key="nic_breakout" data-values="1 2 4 8" aria-label="T1 subrating towards hosts"></div>
         <label class="f" for="target_gpus">Target GPUs <span class="muted small">(blank for the maximum; tiers scale down to fit)</span></label>
         <input type="number" min="1" id="target_gpus" placeholder="Maximum">
       </section>
@@ -162,13 +169,6 @@
             <span class="small muted">This is an optical solution using optical shuffle boxes to split out optical lanes.</span></label>
           <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rail Optimized + Planar</b>
             <span class="small muted">Each NIC number has its own rail of Tier 1 switches. The planes sit above the rails, in Tier 2 and Tier 3.</span></label>
-        </div>
-        <h4>Subrating Interfaces</h4>
-        <label class="f">Tier 1 NIC facing switch ports</label>
-        <div class="seg" data-key="nic_breakout" data-values="1 2 4 8"></div>
-        <div id="nicSubrate">
-          <label class="f">NIC facing Tier 1 ports</label>
-          <div class="seg" data-key="nic_subrate" data-values="1 2 4 8"></div>
         </div>
       </section>
     </div>
@@ -203,12 +203,12 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const DEFAULTS = { gpus_per_server: 8, nics_per_gpu: 1, nic_speed: 800, servers_per_rack: 4, tiers: 2, switch_ports: 64,
+const DEFAULTS = { xpu: "", gpus_per_server: 1, nics_per_gpu: 1, nic_speed: 800, servers_per_rack: 1, tiers: 2, switch_ports: 64,
   port_speed: 800, nic_breakout: 1, fabric_breakout: 1, grow_fabric: false, planes: 1, striping: "nic", nic_subrate: 1, target_gpus: "" };
 const TIER_COLOR = { 1: "#4a94dc", 2: "#4a6fe0", 3: "#7a4fd0" };
 const NO_SERVER = "The modeler isn't running. Click AI Fabric Modeler in the Dock to start it. Your settings stay on this page.";
 const num = (n) => n.toLocaleString("en-US");
-let subrates = {}, railPlanes = [1, 2, 4, 8], app = {}, params = { ...DEFAULTS }, saved = [], timer, seq = 0, ready = false;
+let subrates = {}, railPlanes = [1, 2, 4, 8], app = {}, xpus = {}, params = { ...DEFAULTS }, saved = [], timer, seq = 0, ready = false;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -229,7 +229,7 @@ function say(text, bad, id = "msg") { $(id).textContent = text; $(id).className 
 
 for (const seg of document.querySelectorAll(".seg")) {
   seg.setAttribute("role", "group");
-  seg.setAttribute("aria-label", seg.previousElementSibling.textContent);
+  if (!seg.hasAttribute("aria-label")) seg.setAttribute("aria-label", seg.previousElementSibling.textContent);
   for (const v of seg.dataset.values.split(" ")) {
     const b = el("button", (seg.dataset.prefix || "") + v + (seg.dataset.suffix || ""));
     b.type = "button"; b.dataset.v = v;
@@ -239,12 +239,28 @@ for (const seg of document.querySelectorAll(".seg")) {
 }
 const inputs = [...document.querySelectorAll("#form input[type=number]")];
 for (const i of inputs) i.addEventListener("input", () => {
-  params[i.id] = i.value;
+  params[i.id] = i.value; showXpu(); showNicTotal();
   clearTimeout(timer); timer = setTimeout(update, 150);
 });
 for (const r of document.querySelectorAll("[name=striping]"))
-  r.addEventListener("change", () => { params.striping = r.value; fitPlanes(); fitSubrates(); show(); update(); });
-$("grow_fabric").addEventListener("change", (e) => { params.grow_fabric = e.target.checked; update(); });
+  r.addEventListener("change", () => { params.striping = r.value; on.nic = dividesNic(); if (!on.nic) params.nic_subrate = 1; fitPlanes(); fitSubrates(); show(); update(); });
+// The three subrating switches. Off means whole interfaces: 1 x full speed.
+const on = { nic: false, fabric: false, host: false };
+// Turns the switches to match a fabric that was loaded.
+function switchesFromParams() {
+  on.nic = dividesNic(); if (!on.nic) params.nic_subrate = 1;
+  on.fabric = params.fabric_breakout > 1;
+  const changed = on.fabric && !params.grow_fabric; // saved when subrating could also just add links
+  params.grow_fabric = on.fabric; fitSubrates();
+  return changed;
+}
+const SWITCH = { nic_subrate: "nic", fabric_breakout: "fabric", nic_breakout: "host" };
+for (const [key, k] of Object.entries(SWITCH))
+  $(k + "On").addEventListener("change", (e) => {
+    on[k] = e.target.checked; if (!on[k]) params[key] = 1;
+    if (k === "fabric") params.grow_fabric = on[k];
+    fitSubrates(k !== "host"); show(); update();
+  });
 // Order matters: the NIC's own subrating decides which switch port options fit.
 const dividesNic = () => ["subrate", "lane"].includes(params.striping); // options that split a NIC into links
 const SUBRATE_KEYS = ["nic_subrate", "nic_breakout", "fabric_breakout"];
@@ -256,11 +272,13 @@ function validSubrates(key) {
   const link = params.nic_speed / (dividesNic() ? params.nic_subrate : 1);
   return all.filter((n) => params.port_speed / n === link); // both ends of a link run at the same speed
 }
-function fitSubrates() {
+function fitSubrates(auto = true) {
   for (const k of SUBRATE_KEYS) {
     const valid = validSubrates(k);
     if (valid.length && !valid.includes(params[k])) params[k] = valid[valid.length - 1];
   }
+  if (!auto && !on.host) params.nic_breakout = 1; // turned off by hand, even if that gives an error
+  if (auto) on.host = params.nic_breakout > 1; // both ends of a link run at the same speed
 }
 // The plane counts that can be chosen now. The slider moves over their positions in this list.
 const planeStops = () => params.striping === "rail" ? railPlanes : [1, 2, 3, 4, 5, 6, 7, 8];
@@ -274,33 +292,54 @@ function showPlanes() {
 $("planes").addEventListener("input", () => {
   params.planes = planeStops()[$("planes").value - 1]; showPlanes(); update();
 });
-const selects = [...document.querySelectorAll("#form select")];
+const selects = [...document.querySelectorAll("#form select:not(#xpu)")];
 for (const x of selects) x.addEventListener("change", () => { params[x.id] = Number(x.value); fitSubrates(); show(); update(); });
+// Picking an XPU fills in its recommended NICs. They can still be changed afterwards.
+$("xpu").addEventListener("change", () => {
+  params.xpu = $("xpu").value; Object.assign(params, xpus[params.xpu]); fitSubrates(); show(); update();
+});
+function showNicTotal() { // "NICs per GPU" is easily taken for the NICs in the whole server
+  const g = Number(params.gpus_per_server), n = Number(params.nics_per_gpu), total = Math.round(g * n * 1000) / 1000;
+  $("nicTotal").replaceChildren(...(g && n ? [`${num(g)} GPU${g === 1 ? "" : "s"} × ${n} NIC${n === 1 ? "" : "s"} per GPU = `,
+    el("b", `${num(total)} NIC${total === 1 ? "" : "s"} per server`)] : []));
+}
+function showXpu() {
+  const x = xpus[params.xpu];
+  $("xpu").value = x ? params.xpu : "";
+  if (!x) { $("xpuHint").textContent = ""; return; }
+  const same = params.nic_speed === x.nic_speed && Number(params.nics_per_gpu) === x.nics_per_gpu;
+  $("xpuHint").textContent = `(${same ? "recommended" : "changed from the recommended"} ${x.nics_per_gpu} × ${x.nic_speed}G)`;
+}
 $("name").addEventListener("input", () => { $("title").textContent = $("name").value || "New Fabric"; say("", false, "saveMsg"); });
 
 function show() {
   for (const i of inputs) i.value = params[i.id] ?? "";
-  showPlanes();
+  showPlanes(); showXpu(); showNicTotal();
   for (const r of document.querySelectorAll("[name=striping]")) r.checked = r.value === params.striping;
   for (const key of SUBRATE_KEYS)
     for (const b of document.querySelector(`[data-key=${key}]`).children) {
       const n = Number(b.dataset.v), ok = validSubrates(key).includes(n);
       b.textContent = (subrates[portSpeed(key)] || [n]).includes(n) ? `${n} × ${portSpeed(key) / n}G` : "n/a";
-      b.disabled = !ok;
+      b.disabled = !ok || !on[SWITCH[key]] || (key === "fabric_breakout" && Number(params.tiers) === 1);
     }
   for (const x of selects) {
     const v = String(params[x.id]);
-    if (![...x.options].some((o) => o.value === v)) x.append(new Option(v)); // from a fabric saved earlier
+    x.querySelector("[data-extra]")?.remove();
+    if (![...x.options].some((o) => o.value === v)) { // from a fabric saved earlier
+      const o = new Option(v); o.dataset.extra = ""; x.append(o);
+    }
     x.value = v;
   }
   for (const seg of document.querySelectorAll(".seg"))
     for (const b of seg.children) {
-      const on = !b.disabled && Number(b.dataset.v) === Number(params[seg.dataset.key]);
+      const on = Number(b.dataset.v) === Number(params[seg.dataset.key]);
       b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
     }
-  $("grow_fabric").checked = params.grow_fabric === true;
-  $("nicSubrate").hidden = !dividesNic();
-  $("fabricBreakout").hidden = Number(params.tiers) === 1;
+  for (const k of ["nic", "fabric", "host"]) $(k + "On").checked = on[k];
+  $("nicOn").disabled = !dividesNic(); $("fabricOn").disabled = Number(params.tiers) === 1;
+  $("nicOnHint").textContent = dividesNic() ? "" : "Used with plane striping options 2 and 3.";
+  $("fabricOnHint").textContent = Number(params.tiers) === 1 ? "Needs 2 or 3 tiers." : "Each switch reaches more switches, so the fabric can grow.";
+  $("hostOnHint").textContent = "Turns on by itself when the NIC links are slower than the switch ports.";
   $("title").textContent = $("name").value || "New Fabric";
 }
 function setReady(ok) {
@@ -459,9 +498,11 @@ $("delete").addEventListener("click", () => {
 $("load").addEventListener("change", () => {
   showDelete();
   const f = saved[$("load").value]; if (!f) return;
-  params = { ...DEFAULTS, ...f.params }; $("name").value = f.name; say("", false, "saveMsg"); fitSubrates(); show(); update();
+  params = { ...DEFAULTS, ...f.params }; $("name").value = f.name;
+  const changed = switchesFromParams();
+  say(changed ? "This fabric was saved with switch subrating that only added links. It now grows the fabric, so its numbers differ. The saved file is unchanged." : "", false, "saveMsg"); show(); update();
 });
-$("reset").addEventListener("click", () => { params = { ...DEFAULTS }; $("name").value = ""; $("load").value = ""; showDelete(); say("", false, "saveMsg"); show(); update(); });
+$("reset").addEventListener("click", () => { params = { ...DEFAULTS }; switchesFromParams(); $("name").value = ""; $("load").value = ""; showDelete(); say("", false, "saveMsg"); show(); update(); });
 $("stop").addEventListener("click", async () => {
   await api("/api/shutdown", {}).catch(() => {});
   clearInterval(beat);
@@ -474,7 +515,8 @@ const beat = setInterval(ping, 30000);
 window.addEventListener("focus", ping);
 async function start() {
   const o = await api("/api/options");
-  subrates = o.subrates; railPlanes = o.rail_planes; app = { build: o.build, python: o.python };
+  subrates = o.subrates; railPlanes = o.rail_planes; app = { build: o.build, python: o.python }; xpus = o.xpus;
+  $("xpu").append(...Object.keys(xpus).map((name) => new Option(name)));
   for (const r of document.querySelectorAll("[name=striping]")) {
     const on = o.striping.includes(r.value), box = r.closest(".opt");
     r.disabled = !on; box.classList.toggle("off", !on);

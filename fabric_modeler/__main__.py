@@ -7,6 +7,8 @@ from . import FabricError, FabricParams, compute, render_svg
 
 ap = argparse.ArgumentParser(prog="fabric_modeler", description="Size an AI fabric.")
 for f in fields(FabricParams):
+    if f.name == "xpu":  # a label for the page
+        continue
     if f.name == "grow_fabric":
         ap.add_argument("--grow-fabric", action="store_true", help="let switch-to-switch subrating raise the maximum size")
         continue
