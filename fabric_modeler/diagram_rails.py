@@ -107,8 +107,14 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
             line(pt(u, v), hub, color, .5)
         poly([pt(-.02, v, LOW), pt(1.02, v, LOW), pt(1.02, v, TOP), pt(-.02, v, TOP)], color, color, 1.8, .16)
         switch(hub, color)
-        if inside:
-            label(pt(-.02, v, TOP - 16), pt(1.02, v, TOP - 16), f"Rail {rail + 1}", 11 if len(rails) <= 8 else 9, color, 1, False)
+        if inside and len(rails) > 8:  # too close together for text inside: use the free space beside the panel
+            left, right = sorted([pt(-.02, v, TOP), pt(1.02, v, TOP)])
+            to_right = sin(yaw) * cos(yaw) >= 0  # panels further back are further to the right
+            x, y = (left[0] - 5, left[1] + 7) if to_right else (right[0] + 5, right[1] + 7)
+            add(f'<text x="{x:.1f}" y="{y:.1f}" font-size="10" fill="{color}" font-weight="700" '
+                f'text-anchor="{"end" if to_right else "start"}">Rail {rail + 1}</text>')
+        elif inside:
+            label(pt(-.02, v, TOP - 16), pt(1.02, v, TOP - 16), f"Rail {rail + 1}", 11, color, 1, False)
         else:
             label(pt(-.02, v, TOP), pt(1.02, v, TOP), f"Rail {rail + 1}", 13 if len(rails) <= 8 else 10, color)
 

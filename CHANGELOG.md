@@ -1,0 +1,21 @@
+# Change notes
+
+## 2026-12-31: XPU list and UI refinements
+
+**Added**
+- XPU drop-down list with 14 accelerators from Nvidia, AMD and Huawei. Picking one fills in its recommended NIC speed and NICs per GPU, and you can still change both. The list is in `fabric_modeler/xpus.py`.
+- 200G as a NIC speed.
+- A running total of NICs per server, under the boxes that set it.
+
+**Changed**
+- "Servers and Racks" is now "Server / XPU / NIC". GPUs per server, NICs per GPU and servers per rack start at 1.
+- Servers per rack is a drop-down list from 1 to 21.
+- The subrating options are always visible, each under its own checkbox: "Enable NIC subrating", "Enable switch fabric link subrating" and "Enable T1 subrating towards hosts".
+- Switch fabric link subrating now always lets the fabric grow. A fabric saved when it only added links shows different numbers, and the page says so when you open it.
+
+**Fixed**
+- Rail labels no longer overlap in designs with more than 8 rails.
+
+## 2026-12-31: First release
+
+- Sizing for 1, 2 and 3 tier CLOS fabrics, four plane striping options, network diagrams, saved fabrics and JSON export.

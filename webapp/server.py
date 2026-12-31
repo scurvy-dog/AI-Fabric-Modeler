@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from fabric_modeler.engine import IMPLEMENTED, INTERFACES, RAIL_PLANES, subrates  # noqa: E402
+from fabric_modeler.xpus import RENAMED, XPUS  # noqa: E402
 from fabric_modeler import FabricError, FabricParams, compute, render_svg  # noqa: E402
 
 PORT = 8770  # Scenario Tester uses 8765
@@ -53,7 +54,10 @@ def list_saved():
     for f in sorted(SAVED.glob("*.json")):
         try:
             d = json.loads(f.read_text("utf-8"))
-            out.append({"file": f.name, "name": str(d["name"]), "params": dict(d["params"])})
+            params = dict(d["params"])
+            if params.get("xpu") in RENAMED:
+                params["xpu"] = RENAMED[params["xpu"]]
+            out.append({"file": f.name, "name": str(d["name"]), "params": params})
         except (OSError, ValueError, KeyError, TypeError):
             print(f"Skipped unreadable file: {f.name}")
     return out
@@ -119,6 +123,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, {"error": "Cisco Sans is not installed."})  # the page then uses Arial
         elif self.path == "/api/options":
             self.reply(200, {"subrates": {s: subrates(s) for s in INTERFACES}, "striping": IMPLEMENTED, "rail_planes": RAIL_PLANES,
+                             "xpus": {name: {"nic_speed": speed, "nics_per_gpu": n} for name, (speed, n) in XPUS.items()},
                              "build": BUILD, "python": platform.python_version()})
         elif self.path == "/api/fabrics":
             self.reply(200, list_saved())
