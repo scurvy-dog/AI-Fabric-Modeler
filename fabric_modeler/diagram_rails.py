@@ -83,8 +83,9 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
             f'fill="{PLANE_LINE}" font-weight="600" text-anchor="middle">{s}</text>')
 
     text(40, 42, f"{r.gpus:,} GPU fabric, {'multi-rail + multi-planar' if multi else 'rail' + ' + spine' * spine}", 26, INK, 700)
+    split = f" split into {planes} x {p['nic_speed'] // planes}G" if planes > 1 else ""
     text(40, 66, f"{_plural(tiers, 'tier')}, {_plural(r.rails, 'rail')}, {_plural(planes, 'plane') + ', ' if multi else ''}{_plural(r.total_switches, 'switch').replace('switchs', 'switches')}, "
-                 f"{r.total_links:,} links, {p['nic_speed']}G NICs{f" split into {planes} x {p['nic_speed'] // planes}G" if planes > 1 else ''}", 15, MUTED)
+                 f"{r.total_links:,} links, {p['nic_speed']}G NICs{split}", 15, MUTED)
 
     # Rack floor
     poly([pt(-.03, -.04), pt(1.03, -.04), pt(1.03, 1.04), pt(-.03, 1.04)], "#f8f9fc", "#d9dfe9")
