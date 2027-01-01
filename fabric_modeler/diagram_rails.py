@@ -1,8 +1,8 @@
 """Draws a rail design: low rail panels over one rack, with an upright panel per plane crossing above them.
 
 Rail + Spine: each rail panel holds its Tier 1 switch, and the one plane above holds the Spine and Super Spine.
-Multi-Rail + Multi-Planar: every plane holds all of its own tiers. Its Tier 1 switches (leaves) are numbered by rail:
-sub-interface i(p) of every NIC on rail r connects to leaf L(r) in plane p.
+Multi-Rail + Multi-Planar: the rails cross the planes, and the Tier 1 switch (leaf) of rail r in plane p is at their
+crossing. It connects only to sub-interface i(p) of the NICs on rail r. The Spine and Super Spine are higher up in each plane.
 """
 from __future__ import annotations
 
@@ -32,12 +32,13 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     tiers, servers = r.tiers, p["servers_per_rack"]
     spine, planes, multi = tiers > 1, p["planes"], p["striping"] == "multi"
     upper = list(range(1 if multi else 2, tiers + 1))  # the tiers drawn inside the planes
+    levels = max(2, tiers) if multi else len(upper)  # height of a plane
     per_rail = r.nics_per_server // r.rails  # NICs that a server has on each rail
     plane_u = [(i + .5) / planes for i in range(planes)]
     rails = _sample(r.rails, MAX_ROWS)  # too many to draw: the first ones and the last
     step = 22 if len(rails) <= 8 else 17
-    height = max(790 + TIER_GAP * len(upper) if upper else 560, 594 + 56 * (tiers - 1) + step * len(rails) + (36 + 20 * planes) * multi)
-    ceiling = PLANE_TOP + TIER_GAP * (len(upper) - 1) if upper else TOP
+    height = max(790 + TIER_GAP * levels if upper else 560, 594 + 56 * (tiers - 1) + step * len(rails) + (36 + 20 * planes) * multi)
+    ceiling = PLANE_TOP + TIER_GAP * (levels - 1) if upper else TOP
     yaw, pitch = radians(START_TURN + turn), radians(min(90, max(4, START_TILT + tilt)))
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" width="{W}" height="{height}" '
            'font-family="Helvetica Neue, Helvetica, Arial, sans-serif">', f'<rect width="{W}" height="{height}" fill="#ffffff"/>']
@@ -116,59 +117,66 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
 
     # Rails, far to near. In Rail + Spine, each has one Tier 1 switch for the servers of this rack.
     hubs = [pt(.5, v, TOP - 15) for v, _, _ in rows]
+    # In Multi-Rail + Multi-Planar, the rails cross the bottom half of the planes, with a Tier 1 switch at every crossing.
+    z = (PLANE_LOW + PLANE_TOP) / 2 + 8
+    low, top = (z - (TOP - LOW) / 2, z + (TOP - LOW) / 2) if multi else (LOW, TOP)
+    row_v = {t: [v for v, _, _ in rows] if t == 1 else [(j + .5) / NODES for j in range(NODES)] for t in upper}
+
+    def plane(u):
+        """The panel of a plane with its links and switches, except Tier 1. Returns where its switches are, by tier."""
+        nodes = {t: [pt(u, v, z + TIER_GAP * n) for v in row_v[t]] for n, t in enumerate(upper)}
+        poly([pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), pt(u, 1, ceiling), pt(u, 0, ceiling)], "#e8f2fb", PLANE_LINE, 1.8, .3)
+        for t in upper[:-1]:
+            for node in nodes[t]:
+                for above in nodes[t + 1]:
+                    line(node, above, SHARED[2] if multi else TIER[2], .5 if multi else .75)
+        for t in upper:
+            for node in nodes[t] if t > 1 else ():
+                switch(node, (SHARED if multi else TIER)[t])
+        return nodes
+
+    far_first = sorted(range(planes), reverse=sin(yaw) < 0)
+    if multi:  # sub-interface i(p) of every NIC on a rail goes to that rail's switch in plane p
+        for v, _, color in rows:
+            for nic in nic_x:
+                for u in plane_u:
+                    line(pt(nic, v), pt(u, v, z), color, .6)
+        leaves = {i: plane(plane_u[i])[1] for i in far_first}
     inside = abs(cos(yaw)) > .7 and pitch < radians(35)  # else the panels are seen from their end or from above
     for (v, rail, color), hub in sorted(zip(rows, hubs), key=lambda x: x[0][0], reverse=cos(yaw) >= 0):
         for u in () if multi else nic_x:
             line(pt(u, v), hub, color, .5)
-        poly([pt(-.02, v, LOW), pt(1.02, v, LOW), pt(1.02, v, TOP), pt(-.02, v, TOP)], color, color, 1.8, .16)
+        poly([pt(-.02, v, low), pt(1.02, v, low), pt(1.02, v, top), pt(-.02, v, top)], color, color, 1.8, .16)
         if not multi:
             switch(hub, color)
         if inside and len(rails) > 8:  # too close together for text inside: use the free space beside the panel
-            left, right = sorted([pt(-.02, v, TOP), pt(1.02, v, TOP)])
+            left, right = sorted([pt(-.02, v, top), pt(1.02, v, top)])
             to_right = sin(yaw) * cos(yaw) >= 0  # panels further back are further to the right
             x, y = (left[0] - 5, left[1] + 7) if to_right else (right[0] + 5, right[1] + 7)
             add(f'<text x="{x:.1f}" y="{y:.1f}" font-size="10" fill="{color}" font-weight="700" '
                 f'text-anchor="{"end" if to_right else "start"}">Rail {rail + 1}</text>')
         elif inside:
-            label(pt(-.02, v, TOP - 16), pt(1.02, v, TOP - 16), f"Rail {rail + 1}", 11, color, 1, False)
+            label(pt(-.02, v, top - 16), pt(1.02, v, top - 16), f"Rail {rail + 1}", 11, color, 1, False)
         else:
-            label(pt(-.02, v, TOP), pt(1.02, v, TOP), f"Rail {rail + 1}", 13 if len(rails) <= 8 else 10, color)
+            label(pt(-.02, v, top), pt(1.02, v, top), f"Rail {rail + 1}", 13 if len(rails) <= 8 else 10, color)
 
-    # Planes, far to near. They cross every rail at a right angle and hold one row of switches per tier, lowest first.
-    z = (PLANE_LOW + PLANE_TOP) / 2 + 8
-    row_v = {t: [v for v, _, _ in rows] if t == 1 else [(j + .5) / NODES for j in range(NODES)] for t in upper}
-    faint = min(1, 8 / len(rails)) ** .5
-    for i in sorted(range(planes) if upper else (), reverse=sin(yaw) < 0):
-        u = plane_u[i]
-        nodes = {t: [pt(u, v, z + TIER_GAP * n) for v in row_v[t]] for n, t in enumerate(upper)}
-        if multi:  # this plane's sub-interface of every NIC on a rail goes to that rail's leaf
-            for (v, _, color), leaf in zip(rows, nodes[1]):
-                for nic in nic_x:
-                    line(pt(nic, v), leaf, color, .6)
-        else:
-            for hub in hubs:
-                for node in nodes[2]:
-                    line(hub, node, TIER[2], .6 * faint)
-        poly([pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), pt(u, 1, ceiling), pt(u, 0, ceiling)], "#e8f2fb", PLANE_LINE, 1.8, .15 if multi else .3)
-        for t in upper[:-1]:
-            for node in nodes[t]:
-                for top in nodes[t + 1]:
-                    line(node, top, SHARED[2] if multi else TIER[2], .5 if multi else .75)
-        for t in upper:
-            for j, node in enumerate(nodes[t]):
-                switch(node, rows[j][2] if t == 1 else (SHARED if multi else TIER)[t])
-        label(pt(u, 0, ceiling), pt(u, 1, ceiling), f"Plane {i + 1}" if multi else r.tier_names[tiers], 15, PLANE_LINE, -7)
-        if tiers == 3 and not multi:  # seen from above, the two edges meet, so this label goes below its edge
-            label(pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), r.tier_names[2], 15, PLANE_LINE, -8 if cos(pitch) > .35 else 17)
-        if multi and cos(pitch) > .35:
-            for (_, rail, color), (x, y) in zip(rows, nodes[1]):
-                halo(x, y + 23, f"L{rail + 1}", 12, color, "middle")
-    if multi and cos(pitch) > .35:  # name the tiers beside the switch furthest to the right
-        for n, t in enumerate(upper):
-            x, y = max(pt(u, v, z + TIER_GAP * n) for u in plane_u for v in row_v[t])
-            halo(x + 14, y + 5, r.tier_names[t], 14, INK)
-    if not multi and upper:  # again, so that the links do not cover the rail switches
-        for (_, _, color), hub in zip(rows, hubs):
+    if multi:
+        for i in far_first:
+            for (_, rail, color), (x, y) in zip(rows, leaves[i]):
+                switch((x, y), color)
+                if cos(pitch) > .35:
+                    halo(x + 9, y - 9, f"L{rail + 1}", 11, color)
+            label(pt(plane_u[i], 0, ceiling), pt(plane_u[i], 1, ceiling), f"Plane {i + 1}", 15, PLANE_LINE, -7)
+    elif upper:  # one plane above the rails, crossing them at a right angle
+        faint = min(1, 8 / len(rails)) ** .5
+        for hub in hubs:
+            for v in row_v[2]:
+                line(hub, pt(.5, v, z), TIER[2], .6 * faint)
+        plane(.5)
+        label(pt(.5, 0, ceiling), pt(.5, 1, ceiling), r.tier_names[tiers], 15, PLANE_LINE, -7)
+        if tiers == 3:  # seen from above, the two edges meet, so this label goes below its edge
+            label(pt(.5, 0, PLANE_LOW), pt(.5, 1, PLANE_LOW), r.tier_names[2], 15, PLANE_LINE, -8 if cos(pitch) > .35 else 17)
+        for (_, _, color), hub in zip(rows, hubs):  # again, so that the links do not cover the rail switches
             switch(hub, color)
 
     front = -.04 if cos(yaw) >= 0 else 1.04
