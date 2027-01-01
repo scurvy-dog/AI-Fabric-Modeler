@@ -10,7 +10,7 @@ Sizes a 1, 2 or 3 tier CLOS network for GPU servers and draws it. Needs only Pyt
 | `fabric_modeler/engine.py` | Sizing rules and formulas |
 | `fabric_modeler/xpus.py` | The XPU list: recommended NIC speed and NICs per XPU |
 | `fabric_modeler/diagram.py` | SVG network diagram |
-| `fabric_modeler/diagram_rails.py` | The same for rail designs (option 4) |
+| `fabric_modeler/diagram_rails.py` | The same for rail designs (options 4 and 5) |
 | `webapp/` | Local web page and server (port 8770) |
 | `fabrics/` | Fabrics you saved |
 | `designs/` | Test drawings of rail designs, and the scripts that made them |
