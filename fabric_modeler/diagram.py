@@ -19,13 +19,16 @@ WIDE, DEEP, HIGH = 753.71, 1145.88, 1.0190
 START_TURN, START_TILT = 14.4066, 11.0672
 
 
-def render_svg(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
-    """Draw the fabric. turn and tilt rotate the view, in degrees from the starting view."""
+def render_svg(r: FabricResult, turn: float = 0, tilt: float = 0, show: str = "all") -> str:
+    """Draw the fabric. turn and tilt rotate the view, in degrees from the starting view.
+
+    show is "all", or for Multi-Rail + Multi-Planar also "rail" or "plane", to draw only Rail 1 or only Plane 1.
+    """
     if not (isfinite(turn) and isfinite(tilt)):
         raise ValueError("The viewing angle must be a number.")
     if r.rails:
         from .diagram_rails import render_rails
-        return render_rails(r, turn, tilt)
+        return render_rails(r, turn, tilt, show)
     p = r.params
     planes, tiers = p["planes"], r.tiers
     servers, nics = p["servers_per_rack"], r.nics_per_server

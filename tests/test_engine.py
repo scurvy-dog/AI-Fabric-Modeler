@@ -274,6 +274,28 @@ class MultiRail(unittest.TestCase):
                 self.assertEqual(sorted(drawn), sorted(itertools.product(nics, leaves)))
                 self.assertEqual(svg.count(f">L{rail + 1}<"), planes)
 
+    def test_single_rail_and_plane(self):
+        """Single Rail draws only the links of Rail 1, to L1 in every plane. Single Plane draws only Plane 1, with every rail."""
+        colors = ("#2f6fd0", "#d9622f", "#1f8f6b", "#b3398c")
+        for tiers, planes, rails, turn in itertools.product((1, 2, 3), (1, 4, 8), (1, 2, 4), (0, 60)):
+            r = self.make(planes, tiers=tiers, rails=rails, gpus_per_server=4, servers_per_rack=2)[1]
+            for show, seen_rails, seen_planes in (("all", rails, planes), ("rail", 1, planes), ("plane", rails, 1)):
+                svg = render_svg(r, turn, 9, show)
+                lines = Counter(re.findall(r'<line [^>]*stroke="(#\w+)"', svg))
+                self.assertEqual([lines[c] for c in colors], [2 * 4 // rails * seen_planes] * seen_rails + [0] * (4 - seen_rails))
+                self.assertEqual([svg.count(f">Plane {i + 1}<") for i in range(8)], [1] * seen_planes + [0] * (8 - seen_planes))
+                self.assertEqual([svg.count(f">L{i + 1}<") for i in range(4)], [seen_planes] * seen_rails + [0] * (4 - seen_rails))
+        option4 = compute(FabricParams(striping="rail"))
+        self.assertEqual(render_svg(option4, show="rail"), render_svg(option4))
+
+    def test_plane_order(self):
+        """Plane 1 is on the left from the front, and the nearest one (lowest on the drawing) from the side and from above."""
+        r = self.make(4, gpus_per_server=4)[1]
+        for turn, tilt, axis, ordered in ((0, 0, 0, 1), (60, 9, 1, -1), (75.6, 79, 1, -1)):
+            at = re.findall(r'translate\(([-\d.]+) ([-\d.]+)\)[^>]*>Plane (\d)<', render_svg(r, turn, tilt))
+            order = [int(a[2]) for a in sorted(at, key=lambda a: float(a[axis]) * ordered)]
+            self.assertEqual(order, [1, 2, 3, 4], (turn, tilt))
+
 
 class Engine(unittest.TestCase):
     def test_known_64_port_fabrics(self):

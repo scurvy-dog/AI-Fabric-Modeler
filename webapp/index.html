@@ -86,6 +86,7 @@
   .btn.sm { padding: 7px 12px; border-radius: 9px; font-size: 14px; }
   .btn.primary { flex: 1; background: var(--red); border-color: var(--red); color: #fff; font-size: 17px; font-weight: 600; padding: 16px; border-radius: 30px; }
   .btn.primary:hover { background: var(--red-dark); color: #fff; }
+  .btn.on { background: var(--red); border-color: var(--red); color: #fff; } #showBox:not([hidden]) { display: flex; gap: 8px; margin-left: 10px; padding-left: 18px; border-left: 1px solid var(--line); }
   .btn:disabled { opacity: .5; cursor: default; }
   .msg { margin-top: 14px; min-height: 20px; font-size: 14px; color: #22744a; } .msg.bad { color: var(--red-dark); }
   dialog { border: 0; border-radius: 16px; padding: 26px 28px; width: 440px; max-width: 92vw; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
@@ -195,6 +196,11 @@
       <button class="btn sm" type="button" data-view="0 0">Front View</button>
       <button class="btn sm" type="button" data-view="60 9">Side View</button>
       <button class="btn sm" type="button" data-view="75.6 79">Top View</button>
+      <span id="showBox" role="group" aria-label="Parts to show" hidden>
+        <button class="btn sm" type="button" data-show="all">All</button>
+        <button class="btn sm" type="button" data-show="rail">Single Rail</button>
+        <button class="btn sm" type="button" data-show="plane">Single Plane</button>
+      </span>
       <span class="muted small">Drag the diagram to rotate it.</span>
     </div>
     <div id="diagram" tabindex="0" role="group" aria-label="Network diagram. Use the arrow keys to rotate it."></div></section>
@@ -355,7 +361,7 @@ $("name").addEventListener("input", () => { $("title").textContent = $("name").v
 
 function show() {
   for (const i of inputs) i.value = params[i.id] ?? "";
-  showPlanes(); showRails(); showXpu(); showNicTotal();
+  showPlanes(); showRails(); showParts(); showXpu(); showNicTotal();
   for (const r of document.querySelectorAll("[name=striping]")) r.checked = r.value === params.striping;
   for (const key of SUBRATE_KEYS)
     for (const b of document.querySelector(`[data-key=${key}]`).children) {
@@ -406,7 +412,7 @@ async function update() {
   }
 }
 // Rotating: the server draws the diagram at each angle. Ask for one at a time, always the newest angle.
-const view = { turn: 0, tilt: 0 };
+const view = { turn: 0, tilt: 0, show: "all" }; // show: option 5 can draw only Rail 1 or only Plane 1
 let drawing = false, redraw = false, grab = null;
 async function rotate(turn, tilt) {
   view.turn = turn; view.tilt = Math.min(79, Math.max(-7, tilt)); // from almost level to straight down
@@ -436,6 +442,14 @@ $("diagram").addEventListener("keydown", (e) => {
   const step = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] }[e.key];
   if (step) { e.preventDefault(); rotate(view.turn + step[0], view.tilt + step[1]); }
 });
+function showParts() {
+  $("showBox").hidden = !isMulti();
+  for (const b of document.querySelectorAll("[data-show]")) {
+    b.classList.toggle("on", b.dataset.show === view.show); b.setAttribute("aria-pressed", b.dataset.show === view.show);
+  }
+}
+for (const b of document.querySelectorAll("[data-show]"))
+  b.addEventListener("click", () => { view.show = b.dataset.show; showParts(); rotate(view.turn, view.tilt); });
 for (const b of document.querySelectorAll("[data-view]"))
   b.addEventListener("click", () => rotate(...b.dataset.view.split(" ").map(Number)));
 
@@ -544,7 +558,7 @@ $("load").addEventListener("change", () => {
   const changed = switchesFromParams();
   say(changed.length ? [...changed, "The saved file is unchanged."].join(" ") : "", false, "saveMsg"); show(); update();
 });
-$("reset").addEventListener("click", () => { params = { ...DEFAULTS }; switchesFromParams(); $("name").value = ""; $("load").value = ""; showDelete(); say("", false, "saveMsg"); show(); update(); });
+$("reset").addEventListener("click", () => { view.show = "all"; params = { ...DEFAULTS }; switchesFromParams(); $("name").value = ""; $("load").value = ""; showDelete(); say("", false, "saveMsg"); show(); update(); });
 $("stop").addEventListener("click", async () => {
   await api("/api/shutdown", {}).catch(() => {});
   clearInterval(beat);

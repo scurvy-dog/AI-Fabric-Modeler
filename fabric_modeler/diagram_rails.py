@@ -26,20 +26,23 @@ def _plural(count: int, word: str) -> str:
     return f"{count:,} {word}{'s' * (count != 1)}"
 
 
-def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
-    """turn and tilt rotate the view, in degrees from the starting view."""
+def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0, show: str = "all") -> str:
+    """See render_svg."""
     p = r.params
     tiers, servers = r.tiers, p["servers_per_rack"]
     spine, planes, multi = tiers > 1, p["planes"], p["striping"] == "multi"
     upper = list(range(1 if multi else 2, tiers + 1))  # the tiers drawn inside the planes
     levels = max(2, tiers) if multi else len(upper)  # height of a plane
     per_rail = r.nics_per_server // r.rails  # NICs that a server has on each rail
-    plane_u = [(i + .5) / planes for i in range(planes)]
+    one_rail, one_plane = (multi and show == x for x in ("rail", "plane"))
+    plane_u = [.5] if one_plane else [(i + .5) / planes for i in range(planes)]
     rails = _sample(r.rails, MAX_ROWS)  # too many to draw: the first ones and the last
     step = 22 if len(rails) <= 8 else 17
     height = max(790 + TIER_GAP * levels if upper else 560, 594 + 56 * (tiers - 1) + step * len(rails) + (36 + 20 * planes) * multi)
     ceiling = PLANE_TOP + TIER_GAP * (levels - 1) if upper else TOP
     yaw, pitch = radians(START_TURN + turn), radians(min(90, max(4, START_TILT + tilt)))
+    if sin(yaw) > .7:  # seen from the side, the planes are behind each other: number them from the front
+        plane_u.reverse()
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" width="{W}" height="{height}" '
            'font-family="Helvetica Neue, Helvetica, Arial, sans-serif">', f'<rect width="{W}" height="{height}" fill="#ffffff"/>']
     add = out.append
@@ -95,7 +98,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         add(f'<text transform="translate({x:.1f} {y:.1f}) rotate({angle:.2f})" y="{-7 if above else size + 3}" font-size="{size}" '
             f'fill="{PLANE_LINE}" font-weight="600" text-anchor="middle">{s}</text>')
 
-    text(40, 42, f"{r.gpus:,} GPU fabric, {'multi-rail + multi-planar' if multi else 'rail' + ' + spine' * spine}", 26, INK, 700)
+    text(40, 42, f"{r.gpus:,} GPU fabric, {'multi-rail + multi-planar' if multi else 'rail' + ' + spine' * spine}{': Rail 1 only' * one_rail}{': Plane 1 only' * one_plane}", 26, INK, 700)
     split = f" split into {planes} x {p['nic_speed'] // planes}G" if planes > 1 else ""
     text(40, 66, f"{_plural(tiers, 'tier')}, {_plural(r.rails, 'rail')}, {_plural(planes, 'plane') + ', ' if multi else ''}{_plural(r.total_switches, 'switch').replace('switchs', 'switches')}, "
                  f"{r.total_links:,} links, {p['nic_speed']}G NICs{split}", 15, MUTED)
@@ -107,7 +110,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     for s in range(servers):
         a, b = s * sw + gutter, (s + 1) * sw - gutter
         poly([pt(a, 0), pt(b, 0), pt(b, 1), pt(a, 1)], "#ffffff", SERVER_LINE)
-    rows = [((i + .5) / len(rails), rail, COLORS[i % len(COLORS)]) for i, rail in enumerate(rails)]
+    rows = [((i + .5) / len(rails), rail, COLORS[i % len(COLORS)]) for i, rail in enumerate(rails)][:1 if one_rail else None]
     dots = per_rail if servers * per_rail <= 16 else 1  # NICs drawn per server on each rail
     nic_x = [(s + .5 + (d - (dots - 1) / 2) * .6 / dots) * sw for s in range(servers) for d in range(dots)]
     for v, _, color in rows:
@@ -135,7 +138,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
                 switch(node, (SHARED if multi else TIER)[t])
         return nodes
 
-    far_first = sorted(range(planes), reverse=sin(yaw) < 0)
+    far_first = sorted(range(len(plane_u)), key=lambda i: plane_u[i], reverse=sin(yaw) < 0)
     if multi:  # sub-interface i(p) of every NIC on a rail goes to that rail's switch in plane p
         for v, _, color in rows:
             for nic in nic_x:
@@ -199,7 +202,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     if multi:
         y += 36
         text(x, y, "NIC Sub-interfaces", 16, INK, 700)
-        for i in range(planes):
+        for i in range(len(plane_u)):
             y += 20
             text(x, y, f"i{i + 1}: {p['nic_speed'] // planes}G to Plane {i + 1}", 14)
     y += 36

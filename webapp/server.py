@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/compute":
                 view = body.pop("view", None) or {}
                 r = compute(FabricParams.from_dict(body))
-                svg = render_svg(r, float(view.get("turn", 0)), float(view.get("tilt", 0)))
+                svg = render_svg(r, float(view.get("turn", 0)), float(view.get("tilt", 0)), str(view.get("show", "all")))
                 self.reply(200, {"result": r.to_dict(), "svg": svg})
             elif self.path == "/api/save":
                 self.reply(*save(body))

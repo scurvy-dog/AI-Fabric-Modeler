@@ -8,7 +8,8 @@
 - You choose 1, 2 or 4 rails. A server's NICs are shared evenly over them.
 - The NIC and Tier 1 subrating towards hosts are set automatically and greyed out in this option.
 - A rail has the same Tier 1 switch (leaf) number in every plane: each sub-interface of a NIC on rail 1 goes to leaf L1 of its plane.
-- In its diagram every plane holds its own Tier 1, Spine and Super Spine switches. All planes have the same color, and the leaves and NIC links have the colors of the rails.
+- In its diagram the rails cross the planes, with a Tier 1 switch at every crossing. All planes have the same color, and the leaves and NIC links have the colors of the rails.
+- "Single Rail" and "Single Plane" buttons above its diagram show only Rail 1 or only Plane 1. They work from every viewing angle.
 
 ## 2027-01-01: Rail + Spine
 
