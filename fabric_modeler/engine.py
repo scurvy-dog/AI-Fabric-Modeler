@@ -30,6 +30,7 @@ Rail + Spine
 Multi-Rail + Multi-Planar
   * Every NIC is divided into one sub-interface per plane, and sub-interface i(p) goes to plane p.
   * Every plane is a complete Rail + Spine fabric of its own, so each rail has Tier 1 switches in every plane.
+  * A rail has the same Tier 1 switch (leaf) number in every plane: i(p) of every NIC on rail r goes to leaf r of plane p.
   * There are 1, 2 or 4 rails. A server's NICs are shared evenly over them, and a server with more NICs than rails has
     several links to the same Tier 1 switch.
 """

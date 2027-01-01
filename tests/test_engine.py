@@ -255,12 +255,24 @@ class MultiRail(unittest.TestCase):
             height = int(re.search(r'viewBox="0 0 \d+ (\d+)"', svg).group(1))
             for x, y in re.findall(r'c?x="([-\d.]+)" c?y="([-\d.]+)"', svg):
                 self.assertTrue(-5 <= float(x) <= 1400 and -10 <= float(y) <= height)
-            self.assertEqual(svg.count(">Plane "), planes if tiers > 1 else 0)
-            self.assertNotIn("#c8643c", svg)  # no plane has a color of its own
-            for color in ("#2f6fd0", "#d9622f", "#1f8f6b", "#b3398c")[:rails]:  # Tier 1 switches are drawn twice
-                dots = len(re.findall(rf'<circle [^>]*fill="{color}" stroke', svg))
-                self.assertEqual(dots, planes * (1 if tiers == 1 else 2 + 4 // rails))
+            self.assertEqual(svg.count(">Plane "), planes)
             self.assertEqual(len(re.findall(r">i\d: \d+G to Plane \d<", svg)), planes)
+
+    def test_drawn_cabling(self):
+        """Every NIC on rail r is drawn with one line to each plane, always to leaf r, and to no other switch."""
+        colors = ("#2f6fd0", "#d9622f", "#1f8f6b", "#b3398c")
+        for tiers, planes, rails, per_gpu in itertools.product((1, 2, 3), (1, 2, 4, 8), (1, 2, 4), (1, 2)):
+            r = self.make(planes, tiers=tiers, rails=rails, gpus_per_server=4, nics_per_gpu=per_gpu, servers_per_rack=2)[1]
+            svg = render_svg(r)
+            circles = re.findall(r'<circle cx="([-\d.]+)" cy="([-\d.]+)" r="[\d.]+" fill="(#\w+)"( stroke)?', svg)
+            lines = re.findall(r'<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)" stroke="(#\w+)"', svg)
+            for rail, color in enumerate(colors[:rails]):
+                leaves = {(x, y) for x, y, c, switch in circles if c == color and switch}
+                nics = {(x, y) for x, y, c, switch in circles if c == color and not switch and float(x) < 1165}
+                self.assertEqual((len(leaves), len(nics)), (planes, 2 * 4 * per_gpu // rails))
+                drawn = [((x1, y1), (x2, y2)) for x1, y1, x2, y2, c in lines if c == color]
+                self.assertEqual(sorted(drawn), sorted(itertools.product(nics, leaves)))
+                self.assertEqual(svg.count(f">L{rail + 1}<"), planes)
 
 
 class Engine(unittest.TestCase):

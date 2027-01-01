@@ -7,7 +7,8 @@
 - Each NIC is split into one sub-interface per plane. So the number of planes is 1, 2, 4 or 8, up to what one NIC can do: 2 for 200G, 4 for 400G and 8 for faster NICs.
 - You choose 1, 2 or 4 rails. A server's NICs are shared evenly over them.
 - The NIC and Tier 1 subrating towards hosts are set automatically and greyed out in this option.
-- In its diagram all planes have the same color, and the links and Spine switches have the colors of the rails.
+- A rail has the same Tier 1 switch (leaf) number in every plane: each sub-interface of a NIC on rail 1 goes to leaf L1 of its plane.
+- In its diagram every plane holds its own Tier 1, Spine and Super Spine switches. All planes have the same color, and the leaves and NIC links have the colors of the rails.
 
 ## 2027-01-01: Rail + Spine
 
