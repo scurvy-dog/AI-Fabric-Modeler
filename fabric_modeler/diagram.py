@@ -87,7 +87,7 @@ def render_svg(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     add(f'<rect width="{W}" height="{height}" fill="#ffffff"/>')
     text(40, 42, f"{r.gpus:,} GPU fabric", 26, INK, 700)
     text(40, 66, f"{tiers} tier{'s' * (tiers > 1)}, {planes} plane{'s' * (planes > 1)}, "
-                 f"{r.total_switches:,} switches, {r.total_links:,} links, {p['nic_speed']}G NICs"
+                 f"{r.total_switches:,} switch{'es' * (r.total_switches > 1)}, {r.total_links:,} links, {p['nic_speed']}G NICs"
                  + (f" as {per_nic} x {r.nic_link_speed}G" if per_nic > 1 else ""), 15, MUTED)
 
     def upright(a, b):
@@ -139,7 +139,7 @@ def render_svg(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         def strength(near, last, other, apart=apart):  # the planes in the middle are faint only while the others cover them
             low = last if back else other
             return near if front else round(low + (max(low, near * .8) - low) * apart, 3)
-        v = (i + .5) / len(plane_ids) if len(plane_ids) > 1 else .08
+        v = (i + .5) / len(plane_ids)
         color = LAST_LINE if back else PLANE_LINE
         rim = "#8a3a16" if back else "#3b4654"
         tier = LAST_TIER if back else TIER
@@ -148,14 +148,20 @@ def render_svg(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         def node(t, j):
             return pt((j + .5) / shown[t], v, base + gap * (t - 1))
 
-        for row, nic in enumerate(rows):
-            for j in range(per_nic):
-                if plane_of(nic, j) == pid:
-                    for s in range(servers):
-                        line(nic_pt(s, row, j), node(1, s * shown[1] // servers), tier[1], round(.8 + .5 * bold, 2),
-                             strength((.55 if per_nic == 1 else .3) + .25 * bold, .16, .16, bold))
+        def nic_links(which):
+            for row in which:
+                for j in range(per_nic):
+                    if plane_of(rows[row], j) == pid:
+                        for s in range(servers):
+                            line(nic_pt(s, row, j), node(1, s * shown[1] // servers), tier[1], round(.8 + .5 * bold, 2),
+                                 strength((.55 if per_nic == 1 else .3) + .25 * bold, .16, .16, bold))
+
+        # A single plane has NICs on both sides: the links of those in front of it go over it.
+        nearer = [row for row in range(len(rows)) if planes == 1 and ((row + .5) / len(rows) < v) == (cos(yaw) >= 0)]
+        nic_links(row for row in range(len(rows)) if row not in nearer)
         poly([pt(-.02, v, 22), pt(1.02, v, 22), pt(1.02, v, top), pt(-.02, v, top)],
              "#fdeee8" if back else "#e8f2fb", color, 1.8, .38)
+        nic_links(nearer)
         for t in range(1, tiers):
             for a in range(shown[t]):
                 for b in range(shown[t + 1]):

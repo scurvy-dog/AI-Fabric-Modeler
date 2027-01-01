@@ -80,7 +80,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         add(f'<text transform="translate({x:.1f} {y:.1f}) rotate({angle:.2f})" y="{-7 if above else size + 3}" font-size="{size}" '
             f'fill="{PLANE_LINE}" font-weight="600" text-anchor="middle">{s}</text>')
 
-    text(40, 42, f"{r.gpus:,} GPU fabric, rail optimized", 26, INK, 700)
+    text(40, 42, f"{r.gpus:,} GPU fabric, rails{' + planes' * (planes > 0)}", 26, INK, 700)
     above = "" if not planes else f", {_plural(planes, 'plane')}"
     text(40, 66, f"{_plural(tiers, 'tier')}, {_plural(r.rails, 'rail')}{above}, {_plural(r.total_switches, 'switch').replace('switchs', 'switches')}, "
                  f"{r.total_links:,} links, {p['nic_speed']}G NICs", 15, MUTED)

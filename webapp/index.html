@@ -40,7 +40,7 @@
   .check { display: flex; gap: 10px; margin: 18px 0 8px; font-weight: 500; cursor: pointer; } .check .small { display: block; margin-top: 2px; font-weight: 400; } .check:has(:disabled) { color: var(--muted); cursor: default; }
   .check input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--red); flex: none; }
   .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 14px; align-items: end; } .row3 input, .row3 select { height: 45px; }
-  .total { margin-top: 8px; font-size: 13.5px; color: var(--muted); } .total b { color: var(--red); }
+  #nicTotal { margin-top: 8px; font-size: 13.5px; color: var(--muted); } #nicTotal b { color: var(--red); }
   .divide { border: 0; height: 3px; margin: 6px -36px 34px; background: linear-gradient(90deg, transparent, var(--red) 12%, var(--red) 88%, transparent); }
   .tables { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 40px; align-items: start; }
   @media (min-width: 1000px) { .tables.four { grid-template-columns: repeat(4, 1fr); gap: 0 28px; } }
@@ -126,7 +126,7 @@
           <div><label class="f" for="servers_per_rack">Servers per rack</label>
             <select id="servers_per_rack"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>17</option><option>18</option><option>19</option><option>20</option><option>21</option></select></div>
         </div>
-        <div class="total" id="nicTotal" role="status"></div>
+        <div id="nicTotal" role="status"></div>
         <label class="f">NIC speed</label>
         <div class="seg" data-key="nic_speed" data-values="200 400 800 1600 3200" data-suffix="G"></div>
         <label class="check"><input type="checkbox" id="nicOn"> <span>Enable NIC subrating
@@ -149,7 +149,7 @@
         <label class="check"><input type="checkbox" id="hostOn"> <span>Enable T1 subrating towards hosts
           <span class="muted small" id="hostOnHint"></span></span></label>
         <div class="seg" data-key="nic_breakout" data-values="1 2 4 8" aria-label="T1 subrating towards hosts"></div>
-        <label class="f" for="target_gpus">Target GPUs <span class="muted small">(blank for the maximum; tiers scale down to fit)</span></label>
+        <label class="f" for="target_gpus">Target GPUs <span class="muted small">(blank for the maximum; the fabric is trimmed to fit)</span></label>
         <input type="number" min="1" id="target_gpus" placeholder="Maximum">
       </section>
     </div>
@@ -167,7 +167,7 @@
             <span class="small muted">Breakout cables on the NIC send its subrated interfaces to different planes.</span></label>
           <label class="opt"><input type="radio" name="striping" value="lane"><b>3. Lane-Level Striping</b>
             <span class="small muted">This is an optical solution using optical shuffle boxes to split out optical lanes.</span></label>
-          <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rail Optimized + Planar</b>
+          <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rails + Planes</b>
             <span class="small muted">Each NIC number has its own rail of Tier 1 switches. The planes sit above the rails, in Tier 2 and Tier 3.</span></label>
         </div>
       </section>
@@ -178,7 +178,7 @@
     <h2>Results</h2>
     <div class="err" id="err" role="alert" hidden></div>
     <div id="results">
-      <div class="hero" id="gpus"></div><div class="muted" id="gpusLabel"></div>
+      <div class="hero" id="gpus"></div><div class="muted" id="gpusLabel"></div><div id="targetNote"></div>
       <div class="tables" id="tables"></div>
       <div id="warnings"></div>
     </div>
@@ -400,7 +400,9 @@ for (const b of document.querySelectorAll("[data-view]"))
 
 function render(r) {
   $("gpus").textContent = num(r.gpus);
-  $("gpusLabel").textContent = r.params.target_gpus ? `GPUs in this design (maximum ${num(r.max_gpus)} with ${r.params.tiers} tier${r.params.tiers > 1 ? "s" : ""})` : "GPUs supported";
+  $("gpusLabel").textContent = r.gpus < r.max_gpus ? `GPUs in this design (maximum ${num(r.max_gpus)} with ${r.params.tiers} tier${r.params.tiers > 1 ? "s" : ""})` : "GPUs supported";
+  $("targetNote").textContent = r.target_note;
+  $("targetNote").className = !r.target_note ? "" : r.target_met ? "note" : "warn";
   const tables = []; let rows;
   const group = (t) => { rows = el("table"); tables.push(rows); const tr = el("tr", undefined, "group"); const th = el("th", t); th.colSpan = 2; tr.append(th); rows.append(tr); };
   const row = (label, v, cls, color) => {

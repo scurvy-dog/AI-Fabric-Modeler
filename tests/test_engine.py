@@ -93,7 +93,7 @@ class Rails(unittest.TestCase):
             try:
                 p, r = self.make(**kw)
             except FabricError as e:
-                self.assertRegex(str(e), "maximum|rails need", kw)
+                self.assertRegex(str(e), "rails need", kw)
                 continue
             done += 1
             up, dn, near = cable_rails(p, r)
@@ -196,6 +196,14 @@ class Engine(unittest.TestCase):
         self.assertIs(FabricParams.from_dict({"grow_fabric": True}).grow_fabric, True)
         self.assertIs(FabricParams.from_dict({"grow_fabric": False}).grow_fabric, False)
 
+    def test_single_plane_is_centered(self):
+        """Seen from above, one plane stands over the middle of the rack floor."""
+        for tiers in (1, 2, 3):
+            svg = render_svg(compute(FabricParams(tiers=tiers)), 75.5934, 79)
+            shapes = [[tuple(map(float, c.split(","))) for c in p.split()] for p in re.findall(r'points="([^"]+)"', svg)]
+            middle = [(min(x for x, _ in s) + max(x for x, _ in s)) / 2 for s in shapes]
+            self.assertAlmostEqual(middle[0], middle[-1], delta=2)  # the floor is drawn first, the plane last
+
     def test_diagram_rotates(self):
         r = compute(FabricParams(tiers=3, planes=8, nics_per_gpu=2))
         start = render_svg(r)
@@ -223,12 +231,33 @@ class Engine(unittest.TestCase):
             self.assertEqual((r.switches_by_tier, r.tiers), (switches, len(switches)), gpus)
             self.assertEqual(r.max_gpus, 65536)
             self.assertGreaterEqual(r.gpus, gpus)
-            self.assertEqual(bool(r.notes), r.tiers < 3)
+            self.assertEqual("tier" in r.target_note, r.tiers < 3)
         # never more tiers than selected, and never a bigger fabric for fewer GPUs
-        self.assertEqual(compute(FabricParams(tiers=2, target_gpus=1000)).notes, [])
-        self.assertRaises(FabricError, lambda: compute(FabricParams(tiers=2, target_gpus=2049)))
+        self.assertNotIn("tier", compute(FabricParams(tiers=2, target_gpus=1000)).target_note)
         totals = [f(g, planes=8).total_switches for g in range(8, 524289, 4096)]
         self.assertEqual(totals, sorted(totals))
+
+    def test_target_note(self):
+        """Below the target: the full fabric and a note. Above it: trimmed, but never under the target."""
+        cut = {"params", "target_met", "target_note", "notes"}
+        for striping, tiers, planes, gpus in itertools.product(STRIPING, (1, 2, 3), (1, 2, 8), (6, 8)):
+            if striping != "rail" and planes > gpus:
+                continue
+            p = dict(striping=striping, tiers=tiers, planes=planes, gpus_per_server=gpus)
+            full = compute(FabricParams(**p))
+            self.assertEqual((full.target_met, full.target_note), (True, ""))
+            for target in (1, full.max_gpus // 3, full.max_gpus - gpus, full.max_gpus, full.max_gpus + 1, 10**7):
+                r = compute(FabricParams(target_gpus=target, **p))
+                if target > full.max_gpus:
+                    self.assertFalse(r.target_met)
+                    self.assertIn(f"below the target profile of {target:,} GPUs", r.target_note)
+                    self.assertEqual({k: v for k, v in r.to_dict().items() if k not in cut},
+                                     {k: v for k, v in full.to_dict().items() if k not in cut})
+                    render_svg(r)
+                else:
+                    self.assertTrue(r.target_met and target <= r.gpus < target + gpus)
+                    self.assertLessEqual(r.total_switches, full.total_switches)
+                    self.assertEqual("trimmed in size to meet the target profile" in r.target_note, r.gpus < full.gpus)
 
     def test_planes_multiply(self):
         r = compute(FabricParams(planes=8))
@@ -264,7 +293,7 @@ class Engine(unittest.TestCase):
     def test_rejects_bad_input(self):
         for bad in (dict(nics_per_gpu=.5), dict(nic_speed=100), dict(servers_per_rack=25), dict(tiers=4),
                     dict(planes=9), dict(planes=9, nics_per_gpu=2), dict(striping="rail", planes=3), dict(striping="rail", nic_breakout=2), dict(striping="rail", gpus_per_server=72), dict(striping="x"),
-                    dict(port_speed=400, nic_breakout=8), dict(port_speed=500), dict(port_speed=200, nic_speed=200), dict(switch_ports=63), dict(nic_breakout=3), dict(target_gpus=10**7)):
+                    dict(port_speed=400, nic_breakout=8), dict(port_speed=500), dict(port_speed=200, nic_speed=200), dict(switch_ports=63), dict(nic_breakout=3), dict(target_gpus=0)):
             with self.assertRaises(FabricError, msg=bad):
                 compute(FabricParams(**bad))
 
