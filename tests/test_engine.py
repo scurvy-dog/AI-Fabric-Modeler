@@ -173,6 +173,92 @@ class Rails(unittest.TestCase):
                     self.assertTrue(0 <= float(x) <= 1400 and 70 <= float(y) <= height - 40)
 
 
+class MultiRail(unittest.TestCase):
+    """Option 5: every plane is a complete Rail + Spine fabric, and every NIC has one sub-interface in each."""
+    def make(self, planes, **kw):
+        nic, port = kw.pop("nic_speed", 800), kw.pop("port_speed", 800)
+        p = FabricParams(striping="multi", planes=planes, nic_speed=nic, port_speed=port, nic_subrate=planes,
+                         nic_breakout=max(1, port * planes // nic), **kw)
+        return p, compute(p)
+
+    def test_known_sizes(self):
+        """64 x 800G switches, 4 GPUs with one 800G NIC each, 4 rails."""
+        for planes, tiers, gpus, sw, cluster, count in (
+                (1, 2, 2048, {1: 64, 2: 32}, 128, 16), (4, 1, 1024, {1: 16}, 1024, 1), (4, 2, 8192, {1: 256, 2: 128}, 512, 16),
+                (4, 3, 262144, {1: 8192, 2: 8192, 3: 4096}, 512, 512), (8, 2, 16384, {1: 512, 2: 256}, 1024, 16)):
+            r = self.make(planes, tiers=tiers, gpus_per_server=4)[1]
+            self.assertEqual((r.gpus, r.switches_by_tier, r.rail_cluster_gpus, r.rail_groups, r.rails), (gpus, sw, cluster, count, 4))
+            self.assertEqual(r.nic_links, gpus * planes)
+
+    def test_one_plane_is_rail_spine(self):
+        """With one plane and a rail for every NIC, this is option 4."""
+        for tiers, rails, target in itertools.product((1, 2, 3), (1, 2, 4), (None, 50, 3000)):
+            kw = dict(tiers=tiers, gpus_per_server=rails, target_gpus=target)
+            a, b = self.make(1, rails=rails, **kw)[1].to_dict(), compute(FabricParams(striping="rail", **kw)).to_dict()
+            a.pop("params"), b.pop("params")
+            self.assertEqual(a, b)
+
+    def test_cabling(self):
+        """Cable it port by port. Every plane on its own connects all servers, and no switch has too few ports."""
+        for tiers, planes, rails, (gpus, per_gpu), target, nic in itertools.product(
+                (1, 2, 3), (1, 2, 4, 8), (1, 2, 4), ((4, 1), (8, 1), (4, 3)), (None, 130), (400, 800)):
+            if planes * 100 > nic:
+                continue
+            kw = dict(tiers=tiers, rails=rails, gpus_per_server=gpus, nics_per_gpu=per_gpu, switch_ports=16, target_gpus=target, nic_speed=nic)
+            if (gpus * per_gpu // rails) > (16 if tiers == 1 else 8) * planes * 800 // nic:
+                with self.assertRaisesRegex(FabricError, "Use more rails"):
+                    self.make(planes, **kw)
+                continue
+            p, r = self.make(planes, **kw)
+            group = r.rail_cluster_gpus // gpus
+            for plane in range(planes):  # NIC number x is on rail x // (NICs per rail); sub-interface i(plane) goes to this plane
+                ports = Counter((s // group, x // (r.nics_per_server // rails)) for s in range(r.servers) for x in range(r.nics_per_server))
+                self.assertEqual(len(ports), r.switches_per_plane[1])
+                self.assertLessEqual(max(ports.values()), (16 if r.tiers == 1 else 8) * p.nic_breakout)
+                self.assertEqual(sum(ports.values()) * planes, r.nic_links)
+            self.assertEqual({t: n * planes for t, n in r.switches_per_plane.items()}, r.switches_by_tier)
+            if r.tiers == 1:
+                continue
+            up, dn = wire(p, r)  # one plane, above the rails
+            for t in range(1, r.tiers):
+                self.assertEqual(set(up[t]), {8})
+            for t in range(2, r.tiers + 1):
+                self.assertLessEqual(max(dn[t]), 16 if t == r.tiers else 8)
+            # the uplinks carry everything the NICs can send
+            self.assertGreaterEqual(r.switches_by_tier[1] * 8 * p.port_speed, r.nic_links * r.nic_link_speed)
+
+    def test_plane_limit(self):
+        """No more planes than one NIC has sub-interfaces."""
+        for nic, most in ((200, 2), (400, 4), (800, 8), (1600, 8), (3200, 8)):
+            for planes in range(1, 9):
+                if planes in (1, 2, 4, 8) and planes <= most:
+                    self.assertEqual(self.make(planes, nic_speed=nic, port_speed=max(nic, 400))[1].links_per_nic, planes)
+                else:
+                    with self.assertRaisesRegex(FabricError, "one sub-interface per plane"):
+                        self.make(planes, nic_speed=nic, port_speed=max(nic, 400))
+
+    def test_rails(self):
+        for rails, gpus in ((3, 6), (8, 8), (0, 8), (4, 2), (4, 6), (2, 1)):
+            with self.assertRaisesRegex(FabricError, "rails"):
+                self.make(2, rails=rails, gpus_per_server=gpus)
+        with self.assertRaisesRegex(FabricError, "must match the number of planes"):
+            compute(FabricParams(striping="multi", planes=4, nic_subrate=2, nic_breakout=2))
+        r = self.make(1, rails=2, nics_per_gpu=3)[1]  # 12 links per rail on 32 ports: 2 servers, 8 ports left
+        self.assertEqual((r.rail_cluster_gpus, r.notes), (16, ["8 of the 32 NIC-facing ports on each Tier 1 switch stay unused, because a server needs 12 on every rail."]))
+
+    def test_diagram(self):
+        for tiers, planes, rails, gpus, racked, (turn, tilt) in itertools.product(
+                (1, 2, 3), (1, 8), (1, 4), (4, 8), (1, 21), ((0, 0), (60, 9), (75.6, 79), (180, -20))):
+            r = self.make(planes, tiers=tiers, rails=rails, gpus_per_server=gpus, servers_per_rack=racked)[1]
+            svg = render_svg(r, turn, tilt)
+            xml.dom.minidom.parseString(svg)
+            height = int(re.search(r'viewBox="0 0 \d+ (\d+)"', svg).group(1))
+            for x, y in re.findall(r'c?x="([-\d.]+)" c?y="([-\d.]+)"', svg):
+                self.assertTrue(-5 <= float(x) <= 1400 and -10 <= float(y) <= height)
+            self.assertEqual(svg.count(">Plane "), planes if tiers > 1 else 0)
+            self.assertEqual(len(re.findall(r">i\d: \d+G to Plane \d<", svg)), planes)
+
+
 class Engine(unittest.TestCase):
     def test_known_64_port_fabrics(self):
         for tiers, gpus, sw, links in ((1, 64, {1: 1}, 0), (2, 2048, {1: 64, 2: 32}, 2048),
@@ -252,7 +338,9 @@ class Engine(unittest.TestCase):
         for striping, tiers, planes, gpus in itertools.product(STRIPING, (1, 2, 3), (1, 2, 8), (6, 8)):
             if planes > (1 if striping == "rail" else gpus):
                 continue
-            p = dict(striping=striping, tiers=tiers, planes=planes, gpus_per_server=gpus)
+            p = dict(striping=striping, tiers=tiers, planes=planes, gpus_per_server=gpus, rails=2)
+            if striping == "multi":
+                p.update(nic_subrate=planes, nic_breakout=planes)
             full = compute(FabricParams(**p))
             self.assertEqual((full.target_met, full.target_note), (True, ""))
             for target in (1, full.max_gpus // 3, full.max_gpus - gpus, full.max_gpus, full.max_gpus + 1, 10**7):

@@ -170,6 +170,12 @@
             <span class="small muted">This is an optical solution using optical shuffle boxes to split out optical lanes.</span></label>
           <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rail + Spine</b>
             <span class="small muted">Each NIC number has its own rail of Tier 1 switches. All rails share one plane of Spine (Tier 2) and Super Spine (Tier 3) switches.</span></label>
+          <label class="opt"><input type="radio" name="striping" value="multi"><b>5. Multi-Rail + Multi-Planar</b>
+            <span class="small muted">Each NIC is subrated into one sub-interface per plane. Every plane is its own Rail + Spine fabric.</span></label>
+        </div>
+        <div id="railsBox" hidden>
+          <label class="f">Number of rails <span class="muted small" id="railsHint"></span></label>
+          <div class="seg" data-key="rails" data-values="1 2 4"></div>
         </div>
       </section>
     </div>
@@ -205,7 +211,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const DEFAULTS = { xpu: "", gpus_per_server: 1, nics_per_gpu: 1, nic_speed: 800, servers_per_rack: 1, tiers: 2, switch_ports: 64,
-  port_speed: 800, nic_breakout: 1, fabric_breakout: 1, grow_fabric: false, planes: 1, striping: "nic", nic_subrate: 1, target_gpus: "" };
+  port_speed: 800, nic_breakout: 1, fabric_breakout: 1, grow_fabric: false, planes: 1, striping: "nic", rails: 4, nic_subrate: 1, target_gpus: "" };
 const TIER_COLOR = { 1: "#4a94dc", 2: "#4a6fe0", 3: "#7a4fd0" };
 const NO_SERVER = "The modeler isn't running. Click AI Fabric Modeler in the Dock to start it. Your settings stay on this page.";
 const num = (n) => n.toLocaleString("en-US");
@@ -234,17 +240,17 @@ for (const seg of document.querySelectorAll(".seg")) {
   for (const v of seg.dataset.values.split(" ")) {
     const b = el("button", (seg.dataset.prefix || "") + v + (seg.dataset.suffix || ""));
     b.type = "button"; b.dataset.v = v;
-    b.addEventListener("click", () => { params[seg.dataset.key] = Number(v); fitSubrates(); show(); update(); });
+    b.addEventListener("click", () => { params[seg.dataset.key] = Number(v); if (seg.dataset.key === "rails") railsWish = Number(v); fitSubrates(); show(); update(); });
     seg.append(b);
   }
 }
 const inputs = [...document.querySelectorAll("#form input[type=number]")];
 for (const i of inputs) i.addEventListener("input", () => {
-  params[i.id] = i.value; showXpu(); showNicTotal();
+  params[i.id] = i.value; fitRails(); showRails(); showXpu(); showNicTotal();
   clearTimeout(timer); timer = setTimeout(update, 150);
 });
 for (const r of document.querySelectorAll("[name=striping]"))
-  r.addEventListener("change", () => { params.striping = r.value; on.nic = dividesNic(); if (!on.nic) params.nic_subrate = 1; fitPlanes(); fitSubrates(); show(); update(); });
+  r.addEventListener("change", () => { params.striping = r.value; on.nic = dividesNic(); if (!on.nic) params.nic_subrate = 1; fitSubrates(); show(); update(); });
 // The three subrating switches. Off means whole interfaces: 1 x full speed.
 const on = { nic: false, fabric: false, host: false };
 // Turns the switches to match a fabric that was loaded.
@@ -253,9 +259,9 @@ function switchesFromParams() {
   on.fabric = params.fabric_breakout > 1;
   const changed = on.fabric && !params.grow_fabric; // saved when subrating could also just add links
   params.grow_fabric = on.fabric;
-  const planes = params.planes; fitPlanes(); fitSubrates();
+  const planes = params.planes; railsWish = params.rails; fitSubrates();
   return [changed && "This fabric was saved with switch subrating that only added links. It now grows the fabric, so its numbers differ.",
-    planes !== params.planes && `This fabric was saved with ${planes} planes. Rail + Spine has one.`].filter(Boolean);
+    planes !== params.planes && `This fabric was saved with ${planes} planes. It now has ${params.planes}.`].filter(Boolean);
 }
 const SWITCH = { nic_subrate: "nic", fabric_breakout: "fabric", nic_breakout: "host" };
 for (const [key, k] of Object.entries(SWITCH))
@@ -265,7 +271,7 @@ for (const [key, k] of Object.entries(SWITCH))
     fitSubrates(k !== "host"); show(); update();
   });
 // Order matters: the NIC's own subrating decides which switch port options fit.
-const dividesNic = () => ["subrate", "lane"].includes(params.striping); // options that split a NIC into links
+const dividesNic = () => ["subrate", "lane", "multi"].includes(params.striping); // options that split a NIC into links
 const SUBRATE_KEYS = ["nic_subrate", "nic_breakout", "fabric_breakout"];
 const portSpeed = (key) => key === "nic_subrate" ? params.nic_speed : params.port_speed;
 // Which ways of dividing a switch port can be chosen now.
@@ -276,6 +282,7 @@ function validSubrates(key) {
   return all.filter((n) => params.port_speed / n === link); // both ends of a link run at the same speed
 }
 function fitSubrates(auto = true) {
+  fitPlanes(); fitRails();
   for (const k of SUBRATE_KEYS) {
     const valid = validSubrates(k);
     if (valid.length && !valid.includes(params[k])) params[k] = valid[valid.length - 1];
@@ -283,15 +290,49 @@ function fitSubrates(auto = true) {
   if (!auto && !on.host) params.nic_breakout = 1; // turned off by hand, even if that gives an error
   if (auto) on.host = params.nic_breakout > 1; // both ends of a link run at the same speed
 }
-const isRail = () => params.striping === "rail"; // one plane, whole NICs, and the app splits the Tier 1 ports to fit them
-const fitPlanes = () => { if (isRail()) params.planes = 1; };
-function showPlanes() {
-  $("planes").value = params.planes; $("planesValue").textContent = params.planes;
-  $("planes").disabled = isRail(); $("planesScale").classList.toggle("off", isRail());
-  $("planesHint").textContent = isRail() ? "(Rail + Spine has one plane)" : "";
+const isRail = () => params.striping === "rail"; // one plane, whole NICs
+const isMulti = () => params.striping === "multi"; // every NIC has one sub-interface per plane
+const autoHost = () => isRail() || isMulti(); // the app splits the Tier 1 ports to fit the NICs
+// The plane counts that can be chosen now. The slider moves over their positions in this list.
+function planeStops() {
+  if (!isMulti()) return [1, 2, 3, 4, 5, 6, 7, 8];
+  const nic = subrates[params.nic_speed] || [1, 2, 4, 8], port = subrates[params.port_speed] || [1, 2, 4, 8];
+  const both = nic.filter((n) => port.includes(params.port_speed * n / params.nic_speed)); // and a switch port can match it
+  return both.length ? both : nic;
 }
-$("planesScale").replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => el("span", n)));
-$("planes").addEventListener("input", () => { params.planes = Number($("planes").value); showPlanes(); update(); });
+function fitPlanes() {
+  const stops = planeStops();
+  params.planes = isRail() ? 1 : stops.filter((n) => n <= params.planes).pop() || stops[0];
+  if (isMulti()) { params.nic_subrate = params.planes; on.nic = params.planes > 1; }
+}
+function showPlanes() {
+  const stops = planeStops();
+  $("planes").max = stops.length; $("planes").value = stops.indexOf(params.planes) + 1;
+  $("planes").setAttribute("aria-valuetext", params.planes); $("planesValue").textContent = params.planes;
+  $("planes").disabled = isRail() || stops.length === 1; $("planesScale").classList.toggle("off", isRail());
+  $("planesScale").replaceChildren(...stops.map((n) => el("span", n)));
+  $("planesHint").textContent = isRail() ? "(Rail + Spine has one plane)"
+    : isMulti() ? `(one ${params.nic_speed / params.planes}G sub-interface of every NIC in each plane)` : "";
+}
+$("planes").addEventListener("input", () => {
+  params.planes = planeStops()[$("planes").value - 1];
+  if (isMulti()) { fitSubrates(); show(); } else showPlanes();
+  update();
+});
+// Rails of option 5: as many as were picked, if the server's NICs can be shared evenly over them.
+let railsWish = DEFAULTS.rails;
+const nicsPerServer = () => Math.round(Number(params.gpus_per_server) * Number(params.nics_per_gpu) * 1000) / 1000;
+const railFits = (n) => nicsPerServer() > 0 && nicsPerServer() % n === 0;
+const fitRails = () => { params.rails = [4, 2, 1].find((n) => n <= railsWish && railFits(n)) || 1; };
+function showRails() {
+  const n = nicsPerServer() / params.rails;
+  $("railsBox").hidden = !isMulti();
+  $("railsHint").textContent = Number.isInteger(n) && n ? `(${n} NIC${n === 1 ? "" : "s"} of every server on each rail)` : "";
+  for (const b of document.querySelector("[data-key=rails]").children) {
+    const v = Number(b.dataset.v), now = v === params.rails;
+    b.disabled = !railFits(v); b.classList.toggle("on", now); b.setAttribute("aria-pressed", now);
+  }
+}
 const selects = [...document.querySelectorAll("#form select:not(#xpu)")];
 for (const x of selects) x.addEventListener("change", () => { params[x.id] = Number(x.value); fitSubrates(); show(); update(); });
 // Picking an XPU fills in its recommended NICs. They can still be changed afterwards.
@@ -299,7 +340,7 @@ $("xpu").addEventListener("change", () => {
   params.xpu = $("xpu").value; Object.assign(params, xpus[params.xpu]); fitSubrates(); show(); update();
 });
 function showNicTotal() { // "NICs per GPU" is easily taken for the NICs in the whole server
-  const g = Number(params.gpus_per_server), n = Number(params.nics_per_gpu), total = Math.round(g * n * 1000) / 1000;
+  const g = Number(params.gpus_per_server), n = Number(params.nics_per_gpu), total = nicsPerServer();
   $("nicTotal").replaceChildren(...(g && n ? [`${num(g)} GPU${g === 1 ? "" : "s"} × ${n} NIC${n === 1 ? "" : "s"} per GPU = `,
     el("b", `${num(total)} NIC${total === 1 ? "" : "s"} per server`)] : []));
 }
@@ -314,13 +355,13 @@ $("name").addEventListener("input", () => { $("title").textContent = $("name").v
 
 function show() {
   for (const i of inputs) i.value = params[i.id] ?? "";
-  showPlanes(); showXpu(); showNicTotal();
+  showPlanes(); showRails(); showXpu(); showNicTotal();
   for (const r of document.querySelectorAll("[name=striping]")) r.checked = r.value === params.striping;
   for (const key of SUBRATE_KEYS)
     for (const b of document.querySelector(`[data-key=${key}]`).children) {
       const n = Number(b.dataset.v), ok = validSubrates(key).includes(n);
       b.textContent = (subrates[portSpeed(key)] || [n]).includes(n) ? `${n} × ${portSpeed(key) / n}G` : "n/a";
-      b.disabled = !ok || !on[SWITCH[key]] || (key === "nic_breakout" && isRail()) || (key === "fabric_breakout" && Number(params.tiers) === 1);
+      b.disabled = !ok || !on[SWITCH[key]] || (key === "nic_breakout" && autoHost()) || (key === "nic_subrate" && isMulti()) || (key === "fabric_breakout" && Number(params.tiers) === 1);
     }
   for (const x of selects) {
     const v = String(params[x.id]);
@@ -336,10 +377,10 @@ function show() {
       b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
     }
   for (const k of ["nic", "fabric", "host"]) $(k + "On").checked = on[k];
-  $("nicOn").disabled = !dividesNic(); $("hostOn").disabled = isRail(); $("fabricOn").disabled = Number(params.tiers) === 1;
-  $("nicOnHint").textContent = dividesNic() ? "" : "Used with plane striping options 2 and 3.";
+  $("nicOn").disabled = !dividesNic() || isMulti(); $("hostOn").disabled = autoHost(); $("fabricOn").disabled = Number(params.tiers) === 1;
+  $("nicOnHint").textContent = isMulti() ? "Set automatically, to match the number of planes." : dividesNic() ? "" : "Used with plane striping options 2 and 3.";
   $("fabricOnHint").textContent = Number(params.tiers) === 1 ? "Needs 2 or 3 tiers." : "Each switch reaches more switches, so the fabric can grow.";
-  $("hostOnHint").textContent = isRail() ? "Set automatically for Rail + Spine, to match the NIC speed." : "Turns on by itself when the NIC links are slower than the switch ports.";
+  $("hostOnHint").textContent = autoHost() ? `Set automatically, to match the NIC ${isMulti() ? "sub-interfaces" : "speed"}.` : "Turns on by itself when the NIC links are slower than the switch ports.";
   $("title").textContent = $("name").value || "New Fabric";
 }
 function setReady(ok) {
@@ -414,8 +455,9 @@ function render(r) {
   for (const [t, c] of Object.entries(r.switches_by_tier)) row(r.tier_names[t], c, "", TIER_COLOR[t]);
   row("Total switches", r.total_switches, "total");
   if (r.rails) {
-    group("Rails");
-    row("Rails", r.rails); row("Tier 1 switches per rail", r.rail_groups);
+    group(r.params.striping === "multi" ? "Rails and planes" : "Rails");
+    row("Rails", r.rails); if (r.params.striping === "multi") row("Planes", r.params.planes);
+    row("Tier 1 switches per rail", r.switches_by_tier[1] / r.rails);
     row("GPU rail cluster size", r.rail_cluster_gpus); row("GPU rail clusters", r.rail_groups);
   }
   group("Network links");

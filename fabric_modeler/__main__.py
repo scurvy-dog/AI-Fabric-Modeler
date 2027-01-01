@@ -30,7 +30,7 @@ print(f"NICs                {r.nics:>12,}")
 for t, c in r.switches_by_tier.items():
     print(f"{r.tier_names[t] + ' switches':<20}{c:>12,}")
 if r.rails:
-    print(f"Rails               {r.rails:>12,}")
+    print(f"Rails / planes      {r.rails:>12,} / {r.params['planes']}")
     print(f"Rail cluster size   {r.rail_cluster_gpus:>12,}")
     print(f"Rail clusters       {r.rail_groups:>12,}")
 print(f"Total switches      {r.total_switches:>12,}")
