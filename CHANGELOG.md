@@ -1,5 +1,13 @@
 # Change notes
 
+## 2027-01-01: Rail + Spine
+
+**Changed**
+- Plane striping option 4 is now called "Rail + Spine". It has one plane, so the planes slider is shaded out.
+- In option 4, Tier 2 is called "Spine" and Tier 3 "Super Spine", in the diagram and the results.
+- In option 4, NIC subrating and T1 subrating towards hosts are greyed out. When the NICs are slower than the switch ports, the app splits the Tier 1 ports to match.
+- An option 4 fabric saved with more planes opens with one. Its GPU count stays the same.
+
 ## 2027-01-01: Target GPUs and clearer names
 
 **Changed**

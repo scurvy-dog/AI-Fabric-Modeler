@@ -62,6 +62,7 @@
   .tag { font-size: 11.5px; padding: 1px 8px; border-radius: 9px; background: #eceef0; color: #596069; margin-left: 6px; white-space: nowrap; }
   h4 { margin: 24px 0 0; font-size: 15px; font-weight: 600; }
   .seg button:disabled { color: #b9bec5; background: #fafbfc; cursor: default; }
+  input[type=range]:disabled { opacity: .4; cursor: default; } .scale.off { opacity: .45; }
   .scale { display: flex; justify-content: space-between; padding: 0 4px; font-size: 12px; color: var(--muted); }
   .muted { color: var(--muted); } .small { font-size: 13px; }
   .hero { font-size: 46px; font-weight: 700; line-height: 1.1; color: var(--red); font-variant-numeric: tabular-nums; }
@@ -156,7 +157,7 @@
     <div>
       <section>
         <h2>Plane Configuration</h2>
-        <label class="f" for="planes">Number of planes: <output id="planesValue" for="planes"></output></label>
+        <label class="f" for="planes">Number of planes: <output id="planesValue" for="planes"></output> <span class="muted small" id="planesHint"></span></label>
         <input type="range" min="1" max="8" step="1" id="planes">
         <div class="scale" id="planesScale" aria-hidden="true"></div>
         <h4 id="stripingLabel" style="margin-bottom:8px">Plane Striping</h4>
@@ -167,8 +168,8 @@
             <span class="small muted">Breakout cables on the NIC send its subrated interfaces to different planes.</span></label>
           <label class="opt"><input type="radio" name="striping" value="lane"><b>3. Lane-Level Striping</b>
             <span class="small muted">This is an optical solution using optical shuffle boxes to split out optical lanes.</span></label>
-          <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rails + Planes</b>
-            <span class="small muted">Each NIC number has its own rail of Tier 1 switches. The planes sit above the rails, in Tier 2 and Tier 3.</span></label>
+          <label class="opt"><input type="radio" name="striping" value="rail"><b>4. Rail + Spine</b>
+            <span class="small muted">Each NIC number has its own rail of Tier 1 switches. All rails share one plane of Spine (Tier 2) and Super Spine (Tier 3) switches.</span></label>
         </div>
       </section>
     </div>
@@ -208,7 +209,7 @@ const DEFAULTS = { xpu: "", gpus_per_server: 1, nics_per_gpu: 1, nic_speed: 800,
 const TIER_COLOR = { 1: "#4a94dc", 2: "#4a6fe0", 3: "#7a4fd0" };
 const NO_SERVER = "The modeler isn't running. Click AI Fabric Modeler in the Dock to start it. Your settings stay on this page.";
 const num = (n) => n.toLocaleString("en-US");
-let subrates = {}, railPlanes = [1, 2, 4, 8], app = {}, xpus = {}, params = { ...DEFAULTS }, saved = [], timer, seq = 0, ready = false;
+let subrates = {}, app = {}, xpus = {}, params = { ...DEFAULTS }, saved = [], timer, seq = 0, ready = false;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -251,8 +252,10 @@ function switchesFromParams() {
   on.nic = dividesNic(); if (!on.nic) params.nic_subrate = 1;
   on.fabric = params.fabric_breakout > 1;
   const changed = on.fabric && !params.grow_fabric; // saved when subrating could also just add links
-  params.grow_fabric = on.fabric; fitSubrates();
-  return changed;
+  params.grow_fabric = on.fabric;
+  const planes = params.planes; fitPlanes(); fitSubrates();
+  return [changed && "This fabric was saved with switch subrating that only added links. It now grows the fabric, so its numbers differ.",
+    planes !== params.planes && `This fabric was saved with ${planes} planes. Rail + Spine has one.`].filter(Boolean);
 }
 const SWITCH = { nic_subrate: "nic", fabric_breakout: "fabric", nic_breakout: "host" };
 for (const [key, k] of Object.entries(SWITCH))
@@ -280,18 +283,15 @@ function fitSubrates(auto = true) {
   if (!auto && !on.host) params.nic_breakout = 1; // turned off by hand, even if that gives an error
   if (auto) on.host = params.nic_breakout > 1; // both ends of a link run at the same speed
 }
-// The plane counts that can be chosen now. The slider moves over their positions in this list.
-const planeStops = () => params.striping === "rail" ? railPlanes : [1, 2, 3, 4, 5, 6, 7, 8];
-const fitPlanes = () => { params.planes = planeStops().filter((n) => n <= params.planes).pop() || 1; };
+const isRail = () => params.striping === "rail"; // one plane, whole NICs, and the app splits the Tier 1 ports to fit them
+const fitPlanes = () => { if (isRail()) params.planes = 1; };
 function showPlanes() {
-  const stops = planeStops();
-  $("planes").max = stops.length; $("planes").value = stops.indexOf(params.planes) + 1;
-  $("planes").setAttribute("aria-valuetext", params.planes); $("planesValue").textContent = params.planes;
-  $("planesScale").replaceChildren(...stops.map((n) => el("span", n)));
+  $("planes").value = params.planes; $("planesValue").textContent = params.planes;
+  $("planes").disabled = isRail(); $("planesScale").classList.toggle("off", isRail());
+  $("planesHint").textContent = isRail() ? "(Rail + Spine has one plane)" : "";
 }
-$("planes").addEventListener("input", () => {
-  params.planes = planeStops()[$("planes").value - 1]; showPlanes(); update();
-});
+$("planesScale").replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => el("span", n)));
+$("planes").addEventListener("input", () => { params.planes = Number($("planes").value); showPlanes(); update(); });
 const selects = [...document.querySelectorAll("#form select:not(#xpu)")];
 for (const x of selects) x.addEventListener("change", () => { params[x.id] = Number(x.value); fitSubrates(); show(); update(); });
 // Picking an XPU fills in its recommended NICs. They can still be changed afterwards.
@@ -320,7 +320,7 @@ function show() {
     for (const b of document.querySelector(`[data-key=${key}]`).children) {
       const n = Number(b.dataset.v), ok = validSubrates(key).includes(n);
       b.textContent = (subrates[portSpeed(key)] || [n]).includes(n) ? `${n} × ${portSpeed(key) / n}G` : "n/a";
-      b.disabled = !ok || !on[SWITCH[key]] || (key === "fabric_breakout" && Number(params.tiers) === 1);
+      b.disabled = !ok || !on[SWITCH[key]] || (key === "nic_breakout" && isRail()) || (key === "fabric_breakout" && Number(params.tiers) === 1);
     }
   for (const x of selects) {
     const v = String(params[x.id]);
@@ -336,10 +336,10 @@ function show() {
       b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
     }
   for (const k of ["nic", "fabric", "host"]) $(k + "On").checked = on[k];
-  $("nicOn").disabled = !dividesNic(); $("fabricOn").disabled = Number(params.tiers) === 1;
+  $("nicOn").disabled = !dividesNic(); $("hostOn").disabled = isRail(); $("fabricOn").disabled = Number(params.tiers) === 1;
   $("nicOnHint").textContent = dividesNic() ? "" : "Used with plane striping options 2 and 3.";
   $("fabricOnHint").textContent = Number(params.tiers) === 1 ? "Needs 2 or 3 tiers." : "Each switch reaches more switches, so the fabric can grow.";
-  $("hostOnHint").textContent = "Turns on by itself when the NIC links are slower than the switch ports.";
+  $("hostOnHint").textContent = isRail() ? "Set automatically for Rail + Spine, to match the NIC speed." : "Turns on by itself when the NIC links are slower than the switch ports.";
   $("title").textContent = $("name").value || "New Fabric";
 }
 function setReady(ok) {
@@ -411,18 +411,16 @@ function render(r) {
     td.append(label); tr.append(td, el("td", num(v))); rows.append(tr);
   };
   group("Switches");
-  for (const [t, c] of Object.entries(r.switches_by_tier)) row(`Tier ${t}`, c, "", TIER_COLOR[t]);
+  for (const [t, c] of Object.entries(r.switches_by_tier)) row(r.tier_names[t], c, "", TIER_COLOR[t]);
   row("Total switches", r.total_switches, "total");
   if (r.rails) {
-    group("Rails and planes");
+    group("Rails");
     row("Rails", r.rails); row("Tier 1 switches per rail", r.rail_groups);
     row("GPU rail cluster size", r.rail_cluster_gpus); row("GPU rail clusters", r.rail_groups);
-    if (r.tiers > 1) row("Planes", r.params.planes);
-    for (const [t, c] of Object.entries(r.switches_per_plane)) row(`Tier ${t} switches per plane`, c);
   }
   group("Network links");
   row("Server NIC to Tier 1", r.nic_links);
-  for (const [k, c] of Object.entries(r.switch_links)) row(k.replace("-", " to ").replaceAll("T", "Tier "), c);
+  for (const [k, c] of Object.entries(r.switch_links)) row(k.split("-").map((t) => r.tier_names[t[1]]).join(" to "), c);
   row("Total links", r.total_links, "total");
   group("Servers and racks");
   row("Servers", r.servers); row("Racks", r.racks); row("NICs", r.nics);
@@ -502,7 +500,7 @@ $("load").addEventListener("change", () => {
   const f = saved[$("load").value]; if (!f) return;
   params = { ...DEFAULTS, ...f.params }; $("name").value = f.name;
   const changed = switchesFromParams();
-  say(changed ? "This fabric was saved with switch subrating that only added links. It now grows the fabric, so its numbers differ. The saved file is unchanged." : "", false, "saveMsg"); show(); update();
+  say(changed.length ? [...changed, "The saved file is unchanged."].join(" ") : "", false, "saveMsg"); show(); update();
 });
 $("reset").addEventListener("click", () => { params = { ...DEFAULTS }; switchesFromParams(); $("name").value = ""; $("load").value = ""; showDelete(); say("", false, "saveMsg"); show(); update(); });
 $("stop").addEventListener("click", async () => {
@@ -517,7 +515,7 @@ const beat = setInterval(ping, 30000);
 window.addEventListener("focus", ping);
 async function start() {
   const o = await api("/api/options");
-  subrates = o.subrates; railPlanes = o.rail_planes; app = { build: o.build, python: o.python }; xpus = o.xpus;
+  subrates = o.subrates; app = { build: o.build, python: o.python }; xpus = o.xpus;
   $("xpu").append(...Object.keys(xpus).map((name) => new Option(name)));
   for (const r of document.querySelectorAll("[name=striping]")) {
     const on = o.striping.includes(r.value), box = r.closest(".opt");
