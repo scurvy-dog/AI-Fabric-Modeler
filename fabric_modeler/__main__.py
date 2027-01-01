@@ -28,7 +28,7 @@ if r.params["target_gpus"]:
 print(f"Servers / racks     {r.servers:>12,} / {r.racks:,}")
 print(f"NICs                {r.nics:>12,}")
 for t, c in r.switches_by_tier.items():
-    print(f"Tier {t} switches     {c:>12,}")
+    print(f"{r.tier_names[t] + ' switches':<20}{c:>12,}")
 if r.rails:
     print(f"Rails               {r.rails:>12,}")
     print(f"Rail cluster size   {r.rail_cluster_gpus:>12,}")

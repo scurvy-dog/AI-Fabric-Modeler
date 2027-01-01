@@ -1,19 +1,19 @@
-"""Draws a rail design: low rail panels over one rack, with upright planes for Tier 2 and Tier 3 crossing above them."""
+"""Draws a rail design: low rail panels over one rack, with one upright panel for the Spine and Super Spine crossing above them."""
 from __future__ import annotations
 
 from html import escape
 from math import atan2, cos, degrees, radians, sin
 
-from .diagram import (DEEP, HIGH, INK, KEY_X, LAST_LINE, LAST_TIER, MAX_ROWS, MUTED, PLANE_LINE, SERVER_LINE, START_TILT,
+from .diagram import (DEEP, HIGH, INK, KEY_X, MAX_ROWS, MUTED, PLANE_LINE, SERVER_LINE, START_TILT,
                       START_TURN, TIER, W, WIDE, _sample)
 from .engine import FabricResult
 
 COLORS = ["#2f6fd0", "#d9622f", "#1f8f6b", "#b3398c", "#7a4fd0", "#b8860b", "#c03a4a", "#17849c",
           "#5c7f1f", "#8a5a2b", "#4d5fb3", "#c2487a", "#2c9a3f", "#96602f", "#64748b", "#a04fc4"]
 LOW, TOP = 8, 62  # bottom and top of a rail panel above the rack
-PLANE_LOW, PLANE_TOP = 315, 435  # the same for a plane with Tier 2 only, high enough to clear the rails
-TIER_GAP = 130  # from Tier 2 up to Tier 3 inside a plane
-NODES = 4  # switches drawn per tier in every plane
+PLANE_LOW, PLANE_TOP = 315, 435  # the same for the spine panel with 2 tiers, high enough to clear the rails
+TIER_GAP = 130  # from the Spine up to the Super Spine
+NODES = 4  # switches drawn per tier in the spine panel
 
 
 def _plural(count: int, word: str) -> str:
@@ -24,11 +24,11 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     """turn and tilt rotate the view, in degrees from the starting view."""
     p = r.params
     tiers, servers = r.tiers, p["servers_per_rack"]
-    planes = p["planes"] if tiers > 1 else 0
+    spine = tiers > 1
     rails = _sample(r.rails, MAX_ROWS)  # too many to draw: the first ones and the last
     step = 22 if len(rails) <= 8 else 17
     height = max(560 if tiers == 1 else 790 + TIER_GAP * (tiers - 1), 594 + 56 * (tiers - 1) + step * len(rails))
-    ceiling = PLANE_TOP + TIER_GAP * (tiers - 2) if planes else TOP
+    ceiling = PLANE_TOP + TIER_GAP * (tiers - 2) if spine else TOP
     yaw, pitch = radians(START_TURN + turn), radians(min(90, max(4, START_TILT + tilt)))
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height}" width="{W}" height="{height}" '
            'font-family="Helvetica Neue, Helvetica, Arial, sans-serif">', f'<rect width="{W}" height="{height}" fill="#ffffff"/>']
@@ -80,9 +80,8 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         add(f'<text transform="translate({x:.1f} {y:.1f}) rotate({angle:.2f})" y="{-7 if above else size + 3}" font-size="{size}" '
             f'fill="{PLANE_LINE}" font-weight="600" text-anchor="middle">{s}</text>')
 
-    text(40, 42, f"{r.gpus:,} GPU fabric, rails{' + planes' * (planes > 0)}", 26, INK, 700)
-    above = "" if not planes else f", {_plural(planes, 'plane')}"
-    text(40, 66, f"{_plural(tiers, 'tier')}, {_plural(r.rails, 'rail')}{above}, {_plural(r.total_switches, 'switch').replace('switchs', 'switches')}, "
+    text(40, 42, f"{r.gpus:,} GPU fabric, rail{' + spine' * spine}", 26, INK, 700)
+    text(40, 66, f"{_plural(tiers, 'tier')}, {_plural(r.rails, 'rail')}, {_plural(r.total_switches, 'switch').replace('switchs', 'switches')}, "
                  f"{r.total_links:,} links, {p['nic_speed']}G NICs", 15, MUTED)
 
     # Rack floor
@@ -118,27 +117,26 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         else:
             label(pt(-.02, v, TOP), pt(1.02, v, TOP), f"Rail {rail + 1}", 13 if len(rails) <= 8 else 10, color)
 
-    # Planes, far to near. They cross every rail at a right angle.
-    z = (PLANE_LOW + PLANE_TOP) / 2 + 8
-    faint = min(1, 8 / len(rails)) ** .5
-    for i in sorted(range(planes), reverse=sin(yaw) < 0):
-        u, last = (i + .5) / planes, planes > 1 and i == planes - 1
-        edge, fill, tone = (LAST_LINE, "#fdeee8", LAST_TIER) if last else (PLANE_LINE, "#e8f2fb", TIER)
-        lower = [pt(u, (j + .5) / NODES, z) for j in range(NODES)]
-        upper = [pt(u, (j + .5) / NODES, z + TIER_GAP) for j in range(NODES)] if tiers == 3 else []
+    if spine:  # one panel, crossing every rail at a right angle
+        z = (PLANE_LOW + PLANE_TOP) / 2 + 8
+        faint = min(1, 8 / len(rails)) ** .5
+        lower = [pt(.5, (j + .5) / NODES, z) for j in range(NODES)]
+        upper = [pt(.5, (j + .5) / NODES, z + TIER_GAP) for j in range(NODES)] if tiers == 3 else []
         for hub in hubs:
             for node in lower:
-                line(hub, node, tone[2], {1: .6, 2: .5, 4: .38}.get(planes, .24) * faint)
-        poly([pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), pt(u, 1, ceiling), pt(u, 0, ceiling)], fill, edge, 1.8, .3)
+                line(hub, node, TIER[2], .6 * faint)
+        poly([pt(.5, 0, PLANE_LOW), pt(.5, 1, PLANE_LOW), pt(.5, 1, ceiling), pt(.5, 0, ceiling)], "#e8f2fb", PLANE_LINE, 1.8, .3)
         for node in lower:
             for top in upper:
-                line(node, top, tone[2], .75 if planes <= 4 else .55)
+                line(node, top, TIER[2], .75)
         for node in lower:
-            switch(node, tone[2])
+            switch(node, TIER[2])
         for node in upper:
-            switch(node, tone[3])
-        label(pt(u, 0, ceiling), pt(u, 1, ceiling), f"Plane {i + 1}", 15, edge, -7)
-    if planes:  # again, so that the links do not cover the rail switches
+            switch(node, TIER[3])
+        label(pt(.5, 0, ceiling), pt(.5, 1, ceiling), r.tier_names[tiers], 15, PLANE_LINE, -7)
+        if tiers == 3:  # seen from above, the two edges meet, so this label goes below its edge
+            label(pt(.5, 0, PLANE_LOW), pt(.5, 1, PLANE_LOW), r.tier_names[2], 15, PLANE_LINE, -8 if cos(pitch) > .35 else 17)
+        # Again, so that the links do not cover the rail switches
         for (_, _, color), hub in zip(rows, hubs):
             switch(hub, color)
 
@@ -152,9 +150,8 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     x, y = KEY_X, 120
     for t in range(tiers, 0, -1):
         count = r.switches_by_tier[t]
-        text(x, y, f"Tier {t}: {count:,} switch{'es' * (count != 1)}", 16, INK, 700)
-        text(x, y + 22, f"{count // r.rails:,} for each rail" if t == 1 else f"{_plural(planes, 'plane')}, {r.switches_per_plane[t]:,} in each"
-             if planes > 1 else "in 1 plane", 14)
+        text(x, y, r.tier_names[t], 16, INK, 700)
+        text(x, y + 22, f"{count:,} switch{'es' * (count != 1)}" + (f", {count // r.rails:,} per rail" if t == 1 else ""), 14)
         y += 56 if t > 1 else 32
     for _, rail, color in rows:
         y += step
@@ -176,7 +173,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     text(x, y, "Links", 16, INK, 700)
     for name, c in reversed(list(r.switch_links.items())):
         y += 22
-        text(x, y, f"{name.replace('-', ' to ').replace('T', 'Tier ')}: {c:,}", 14)
+        text(x, y, f"{' to '.join(r.tier_names[int(t[1])] for t in name.split('-'))}: {c:,}", 14)
     y += 22
     text(x, y, f"NIC to Tier 1: {r.nic_links:,}", 14)
     y += 36
@@ -189,8 +186,8 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     note = "Drawing shows 1 rack"
     if len(rails) < r.rails:
         note += f", {len(rails)} of {r.rails} rails"
-    if planes:
-        note += f", and always {NODES} switches per tier in each plane"
+    if spine:
+        note += f", and always {NODES} {'Spine' if tiers == 2 else 'Spine and Super Spine'} switches"
     note += ". "
     if r.rail_groups > 1:
         ports = (p["switch_ports"] if tiers == 1 else p["switch_ports"] // 2) * p["nic_breakout"]
@@ -201,7 +198,7 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
     if tiers == 3:
         reach = r.switches_by_tier[3] * r.pods_per_plane // r.switches_by_tier[2]
         if reach < r.switches_per_plane[3]:
-            text(40, height - 38, f"Inside a plane, the lines are simplified: each Tier 2 switch connects to {reach} of the plane's "
-                                  f"{r.switches_per_plane[3]:,} Tier 3 switches.", 13, MUTED)
+            text(40, height - 38, f"The lines are simplified: each Spine switch connects to {reach} of the "
+                                  f"{r.switches_per_plane[3]:,} Super Spine switches.", 13, MUTED)
     add("</svg>")
     return "\n".join(out)
