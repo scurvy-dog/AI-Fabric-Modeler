@@ -21,7 +21,7 @@ With grow_fabric on, those extra links go to different switches instead of doubl
 Each switch then reaches Bf times as many neighbors, so R becomes R x Bf in the switch counts above and in the
 number of Tier 1 switches that carry NICs (R/2 x Bn per switch stays).
 
-Rail Optimized + Planar
+Rails + Planes
   * Rails = NICs per server. NIC n of every server connects to a rail n switch, with one full-speed link.
   * A group of servers shares one Tier 1 switch per rail, and fills the NIC-facing ports of all of them.
   * All rails share the tiers above. Planes divide only those tiers: every Tier 1 switch spreads its uplinks evenly
@@ -29,7 +29,7 @@ Rail Optimized + Planar
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from fractions import Fraction
 from typing import Dict, List, Optional
 
@@ -42,7 +42,7 @@ STRIPING = {
     "nic": "NIC-Level Striping",
     "subrate": "Subrating Interfaces",
     "lane": "Lane-Level Striping",
-    "rail": "Rail Optimized + Planar",
+    "rail": "Rails + Planes",
 }
 IMPLEMENTED = ("nic", "subrate", "lane", "rail")
 RAIL_PLANES = (1, 2, 4, 8)  # planes of a rail design: uplinks divide evenly over these
@@ -220,6 +220,8 @@ class FabricResult:
     rail_groups: int  # GPU rail clusters: groups of servers that share one Tier 1 switch per rail
     rail_cluster_gpus: int  # most GPUs in one rail cluster
     leaf_oversubscription: float  # NIC-side bandwidth / uplink bandwidth on a full Tier 1 switch
+    target_met: bool = True  # False when even the full fabric is below the target GPUs
+    target_note: str = ""  # how this design relates to the target GPUs
     warnings: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
 
@@ -296,24 +298,18 @@ def compute(p: FabricParams) -> FabricResult:
 
     notes = []
     tiers, servers = p.tiers, max_servers
-    if p.target_gpus is not None:
-        servers = -(-p.target_gpus // p.gpus_per_server)
-        if servers > max_servers:
-            raise FabricError(
-                f"{p.target_gpus:,} GPUs exceeds this fabric's maximum of {max_gpus:,}. "
-                "Add a tier, planes, ports or subrating."
-            )
+    needed = None if p.target_gpus is None else -(-p.target_gpus // p.gpus_per_server)
+    target_met = needed is None or needed <= max_servers  # if not, show the full fabric
+    fit = needed is not None and target_met
+    if fit:
+        servers = needed
         # Use only as many tiers as the target needs.
         tiers = next(t for t in range(1, p.tiers + 1) if servers <= _max_servers(p, t))
-        if tiers < p.tiers:
-            notes.append(
-                f"Scaled down from {p.tiers} tiers to {tiers}, which is enough for {servers * p.gpus_per_server:,} GPUs."
-            )
     down = _nic_ports(p, tiers)
     groups = -(-servers // down) if rail else 0
     if rail:
         t1 = groups * n
-    elif p.target_gpus is None:
+    elif not fit:
         t1 = _max_t1(p, tiers)
     else:
         t1 = -(-servers * -(-p.links_per_server // p.planes) // down)
@@ -326,6 +322,15 @@ def compute(p: FabricParams) -> FabricResult:
     copies = 1 if rail else p.planes  # in a rail design, the counts already cover every plane
     by_tier = {t: c * copies for t, c in counts.items()}
     links = {name: c * parallel * copies for name, c in links.items()}
+    target_note = ""
+    if not target_met:
+        target_note = f"This fabric is below the target profile of {p.target_gpus:,} GPUs, by {p.target_gpus - max_gpus:,}."
+    elif fit and servers < max_servers:
+        full, total = compute(replace(p, target_gpus=None)).total_switches, sum(by_tier.values())
+        saved = [f"{tiers} tier{'s' * (tiers > 1)} instead of {p.tiers}"] if tiers < p.tiers else []
+        saved += [f"{total:,} switch{'es' * (total > 1)} instead of {full:,}"] if total < full else []
+        target_note = (f"This fabric has been trimmed in size to meet the target profile of {p.target_gpus:,} GPUs"
+                       + (": " + ", ".join(saved) if saved else "") + ".")
     oversub = 1.0
     if tiers > 1:
         oversub = float(down * p.nic_link_speed / (Fraction(p.switch_ports, 2) * p.port_speed))
@@ -355,5 +360,5 @@ def compute(p: FabricParams) -> FabricResult:
         nic_links=nic_links, links_per_server=p.links_per_server,
         links_per_nic=p.links_per_nic, nic_link_speed=p.nic_link_speed, switch_links=links, total_switch_links=sum(links.values()),
         total_links=nic_links + sum(links.values()), pods_per_plane=pods, rails=n if rail else 0, rail_groups=groups, rail_cluster_gpus=down * p.gpus_per_server if rail else 0,
-        leaf_oversubscription=oversub, warnings=warnings, notes=notes,
+        leaf_oversubscription=oversub, target_met=target_met, target_note=target_note, warnings=warnings, notes=notes,
     )

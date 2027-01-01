@@ -38,6 +38,8 @@ print(f"NIC-T1 links        {r.nic_links:>12,}")
 for name, c in r.switch_links.items():
     print(f"{name} links         {c:>12,}")
 print(f"Total links         {r.total_links:>12,}")
+if r.target_note:
+    print("Target:", r.target_note)
 for note in r.notes:
     print("Note:", note)
 for w in r.warnings:

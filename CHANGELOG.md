@@ -1,5 +1,16 @@
 # Change notes
 
+## 2027-01-01: Target GPUs and clearer names
+
+**Changed**
+- A target above what the fabric can hold no longer gives an error. The page shows the full fabric and a note that it is below the target.
+- A target below the maximum still trims the fabric to the fewest tiers and switches that hold it. A note under the GPU count now says how much was trimmed.
+- A single plane is drawn in the middle of the rack instead of at the front.
+- Plane striping option 4 is now called "Rails + Planes".
+
+**Fixed**
+- The "Total switches" and "Total links" rows are bold again.
+
 ## 2026-12-31: XPU list and UI refinements
 
 **Added**
