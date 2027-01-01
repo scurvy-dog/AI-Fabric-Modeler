@@ -4,7 +4,7 @@ from __future__ import annotations
 from html import escape
 from math import atan2, cos, degrees, radians, sin
 
-from .diagram import (DEEP, HIGH, INK, KEY_X, LAST_LINE, LAST_TIER, MAX_ROWS, MUTED, PLANE_LINE, SERVER_LINE, START_TILT,
+from .diagram import (DEEP, HIGH, INK, KEY_X, MAX_ROWS, MUTED, PLANE_LINE, SERVER_LINE, START_TILT,
                       START_TURN, TIER, W, WIDE, _sample)
 from .engine import FabricResult
 
@@ -127,24 +127,23 @@ def render_rails(r: FabricResult, turn: float = 0, tilt: float = 0) -> str:
         z = (PLANE_LOW + PLANE_TOP) / 2 + 8
         faint = min(1, 8 / len(rails)) ** .5
         for i in sorted(range(planes), reverse=sin(yaw) < 0):
-            u, last = plane_u[i], planes > 1 and i == planes - 1
-            edge, fill, tone = (LAST_LINE, "#fdeee8", LAST_TIER) if last else (PLANE_LINE, "#e8f2fb", TIER)
+            u = plane_u[i]
             lower = [pt(u, (j + .5) / NODES, z) for j in range(NODES)]
             upper = [pt(u, (j + .5) / NODES, z + TIER_GAP) for j in range(NODES)] if tiers == 3 else []
-            for hub in hubs:
+            for (_, _, color), hub in zip(rows, hubs):
                 for node in lower:
-                    line(hub[i], node, tone[2], .6 * faint)
-            poly([pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), pt(u, 1, ceiling), pt(u, 0, ceiling)], fill, edge, 1.8, .3)
+                    line(hub[i], node, color if multi else TIER[2], .6 * faint)
+            poly([pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), pt(u, 1, ceiling), pt(u, 0, ceiling)], "#e8f2fb", PLANE_LINE, 1.8, .3)
             for node in lower:
                 for top in upper:
-                    line(node, top, tone[2], .75)
-            for node in lower:
-                switch(node, tone[2])
+                    line(node, top, TIER[2], .75)
+            for j, node in enumerate(lower):  # in rail colors, although every rail connects to all of them
+                switch(node, rows[j * len(rows) // NODES][2] if multi else TIER[2])
             for node in upper:
-                switch(node, tone[3])
-            label(pt(u, 0, ceiling), pt(u, 1, ceiling), f"Plane {i + 1}" if multi else r.tier_names[tiers], 15, edge, -7)
+                switch(node, TIER[3])
+            label(pt(u, 0, ceiling), pt(u, 1, ceiling), f"Plane {i + 1}" if multi else r.tier_names[tiers], 15, PLANE_LINE, -7)
             if tiers == 3 and not multi:  # seen from above, the two edges meet, so this label goes below its edge
-                label(pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), r.tier_names[2], 15, edge, -8 if cos(pitch) > .35 else 17)
+                label(pt(u, 0, PLANE_LOW), pt(u, 1, PLANE_LOW), r.tier_names[2], 15, PLANE_LINE, -8 if cos(pitch) > .35 else 17)
         if multi and cos(pitch) > .35:  # name the tiers beside the switch furthest to the right
             for t in range(2, tiers + 1):
                 x, y = max(pt(u, (j + .5) / NODES, z + TIER_GAP * (t - 2)) for u in plane_u for j in range(NODES))

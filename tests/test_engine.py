@@ -256,6 +256,10 @@ class MultiRail(unittest.TestCase):
             for x, y in re.findall(r'c?x="([-\d.]+)" c?y="([-\d.]+)"', svg):
                 self.assertTrue(-5 <= float(x) <= 1400 and -10 <= float(y) <= height)
             self.assertEqual(svg.count(">Plane "), planes if tiers > 1 else 0)
+            self.assertNotIn("#c8643c", svg)  # no plane has a color of its own
+            for color in ("#2f6fd0", "#d9622f", "#1f8f6b", "#b3398c")[:rails]:  # Tier 1 switches are drawn twice
+                dots = len(re.findall(rf'<circle [^>]*fill="{color}" stroke', svg))
+                self.assertEqual(dots, planes * (1 if tiers == 1 else 2 + 4 // rails))
             self.assertEqual(len(re.findall(r">i\d: \d+G to Plane \d<", svg)), planes)
 
 
